@@ -215,26 +215,89 @@ function M.now() return os.epoch("utc") end
 
 ---------------------------------------------------------------- logging
 
--- Small ring-buffer logger. Writes to a window if one is set, else to the
--- current terminal. Also appends errors to /fm/log.txt (truncated at 32 KB).
+-- Small ring-buffer logger. Draws into a window if one is set (long lines wrap; the
+-- view can be scrolled back with M.scrollLog), else only keeps the lines (views own
+-- their screen). Errors are also appended
+-- to /fm/log.txt (truncated at 32 KB). Level " " is command output: no timestamp.
 local logLines, logTarget = {}, nil
 M.logLines = logLines
+M.logOffset = 0 -- rows scrolled back from the newest line
 
-function M.setLogTarget(win) logTarget = win end
+local LOG_COLOUR = { E = colours.red, W = colours.yellow, [" "] = colours.white }
+
+-- Split s into rows of at most w chars, breaking at spaces when possible and keeping
+-- the spacing inside a row (so column-aligned output stays aligned when it fits).
+local function hardWrap(s, w)
+  local out = {}
+  w = math.max(1, w)
+  while #s > w do
+    local cut = s:sub(1, w + 1):match("^.*() ")
+    if not cut or cut <= math.floor(w / 2) then cut = w + 1 end
+    out[#out + 1] = s:sub(1, cut - 1)
+    s = s:sub(cut):gsub("^ +", "")
+  end
+  out[#out + 1] = s
+  return out
+end
+
+local function rowsOf(e, w)
+  local indent = e.level == " " and 4 or 11
+  local first = hardWrap(e.text, w)
+  if #first == 1 or w <= indent + 8 then return first end
+  local rows = { first[1] }
+  local rest = e.text:sub(#first[1] + 1):gsub("^ +", "")
+  for _, r in ipairs(hardWrap(rest, w - indent)) do rows[#rows + 1] = (" "):rep(indent) .. r end
+  return rows
+end
+
+function M.renderLog()
+  local t = logTarget
+  if not t then return end
+  local w, h = t.getSize()
+  -- newest rows first, collected only as far back as the view needs
+  local rows, need = {}, h + M.logOffset
+  for i = #logLines, 1, -1 do
+    local e = logLines[i]
+    local r = rowsOf(e, w)
+    for j = #r, 1, -1 do rows[#rows + 1] = { r[j], e.level } end
+    if #rows >= need then break end
+  end
+  M.logOffset = math.max(0, math.min(M.logOffset, #rows - h))
+  t.setBackgroundColour(colours.black)
+  t.clear()
+  for y = 1, h do
+    local r = rows[M.logOffset + h - y + 1]
+    if r then
+      t.setCursorPos(1, y)
+      t.setTextColour(LOG_COLOUR[r[2]] or colours.lightGrey)
+      t.write(r[1])
+    end
+  end
+end
+
+function M.setLogTarget(win) logTarget = win; M.renderLog() end
+
+-- Scroll the log view: positive = back in time. Returns the new offset.
+function M.scrollLog(n)
+  M.logOffset = math.max(0, M.logOffset + n)
+  M.renderLog()
+  return M.logOffset
+end
 
 function M.log(level, ...)
   local parts = {}
   for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
-  local line = os.date("%H:%M:%S") .. " " .. level .. " " .. table.concat(parts, " ")
-  logLines[#logLines + 1] = line
-  if #logLines > 200 then table.remove(logLines, 1) end
-  local t = logTarget
-  if t then
-    local _, h = t.getSize()
-    t.scroll(1)
-    t.setCursorPos(1, h)
-    t.setTextColour(level == "E" and colours.red or level == "W" and colours.yellow or colours.lightGrey)
-    t.write(line)
+  local msg = table.concat(parts, " ")
+  local line = level == " " and ("  " .. msg) or (os.date("%H:%M:%S") .. " " .. level .. " " .. msg)
+  logLines[#logLines + 1] = { level = level, text = line }
+  if #logLines > 300 then table.remove(logLines, 1) end
+  if logTarget then
+    -- keep the view where it is if the user scrolled back
+    if M.logOffset > 0 then
+      local w = logTarget.getSize()
+      M.logOffset = M.logOffset + #rowsOf(logLines[#logLines], w)
+    end
+    M.renderLog()
   end
   if level == "E" then
     pcall(function()

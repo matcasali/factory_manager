@@ -123,6 +123,7 @@ local function installNetboot(c, role)
 end
 
 local hub = SIM.computer(1, "hub", { program = "/fm/code/hub/main.lua" })
+hub.recordTerm = true
 SIM.copyTree(hub, SRC, "/fm/code")
 SIM.writeFile(hub, "/fm/config", textutils.serialize({ secret = SECRET, role = "hub" }))
 SIM.writeFile(hub, "/fm/hub_settings.lua", [[
@@ -444,6 +445,24 @@ touch(8, ey) -- the FACTORIES tab, left of EVENTS on the same row
 SIM.run(2)
 check(findRow(" METALS ") ~= nil, "FACTORIES tab shows the tiles again")
 
+print("== hub terminal: wrapping and scrolling")
+local hu = SIM.mod(hub, "lib.util")
+local long = "this is a deliberately long log message that would never fit on the 51 column hub terminal END1"
+hu.log("I", long)
+for _, l in ipairs(SIM.mod(hub, "hub.commands").exec("modules", { src = "terminal" })) do hu.log(" ", l) end
+local function screen() return hub.native.dump() end
+local flat = screen():gsub("%s+", " ")
+check(flat:find("would never fit on the 51 column hub terminal END1", 1, true) ~= nil, "long log line wraps instead of being cut")
+check(flat:find("metals/iron_smelter running", 1, true) ~= nil, "modules list fits the hub terminal")
+writeOut("hub_terminal.txt", screen())
+for _ = 1, 3 do hub.queue[#hub.queue + 1] = table.pack("key", keys.pageUp, false) end
+SIM.run(1)
+writeOut("hub_terminal_scrolled.txt", screen())
+check(hu.logOffset > 0 and screen():find("[log -", 1, true) ~= nil, "PgUp scrolls the log back and the header says so")
+for _ = 1, 3 do hub.queue[#hub.queue + 1] = table.pack("key", keys.pageDown, false) end
+SIM.run(1)
+check(hu.logOffset == 0, "PgDn returns to the newest lines")
+
 ---------------------------------------------------------------- dumps
 SIM.run(65)
 writeOut("dashboard.txt", hub.peripherals.monitor_0.term.dump())
@@ -453,7 +472,11 @@ local logs = {}
 for _, c in pairs(SIM.computers) do
   local u = c.env and c.env.package.loaded["lib.util"]
   logs[#logs + 1] = ("===== #%d %s\n%s\n%s"):format(c.id, tostring(c.label), table.concat(c.out, "\n"),
-    u and type(u) == "table" and table.concat(u.logLines, "\n") or "")
+    u and type(u) == "table" and table.concat((function()
+      local t = {}
+      for i, e in ipairs(u.logLines) do t[i] = type(e) == "table" and e.text or tostring(e) end
+      return t
+    end)(), "\n") or "")
 end
 writeOut("logs.txt", table.concat(logs, "\n"))
 print(("traffic: %d messages"):format(SIM.traffic))

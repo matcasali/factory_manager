@@ -44,8 +44,10 @@ local function line(m)
   local st = m.status or "?"
   local p = R.primary(m)
   local rate = p and m.rate[p] and (util.fmtRate(p, m.rate[p]) .. " " .. util.shortKey(p)) or ""
-  local want = m.desired == nil and "?" or (m.desired and "on" or ("off:" .. tostring(m.why)))
-  return ("%-28s %-8s %-14s %s"):format(util.trunc(m.label, 28), st, util.trunc(want, 14), rate)
+  -- "on" is the normal case, so only say why something is off
+  local want = m.desired == nil and "?" or (m.desired and "" or ("off:" .. tostring(m.why)))
+  local tail = (want ~= "" and (want .. " ") or "") .. rate
+  return (("%-22s %-7s %s"):format(util.trunc(m.label, 22), st, tail):gsub("%s+$", ""))
 end
 
 local function cmdModules(args, src)

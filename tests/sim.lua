@@ -35,7 +35,7 @@ colors = loadAPI("rom/apis/colors.lua")
 colours = loadAPI("rom/apis/colours.lua")
 textutils = loadAPI("rom/apis/textutils.lua")
 parallel = loadAPI("rom/apis/parallel.lua")
-keys = { up = 200, down = 208, backspace = 14, enter = 28 }
+keys = { up = 200, down = 208, backspace = 14, enter = 28, pageUp = 201, pageDown = 209 }
 
 SIM = { now = 1800000000000, computers = {}, traffic = 0, injected = {} }
 
@@ -374,7 +374,21 @@ local function buildEnv(c)
     redirect = function(t) local o = current; current = t; return o end,
     nativePaletteColour = function() return 0, 0, 0 end,
   }, { __index = function(_, k) return current[k] end })
-  env.window = { create = function(parent, x, y, w, h) return SIM.makeTerm(w, h, false) end }
+  -- Windows keep their own buffer and copy changed rows onto the parent at (x, y).
+  env.window = { create = function(parent, x, y, w, h)
+    local t = SIM.makeTerm(w, h, true)
+    local T = t._T
+    local function flush(r)
+      if r >= 1 and r <= T.h then parent.setCursorPos(x, y + r - 1); parent.write(T.rows[r] or (" "):rep(T.w)) end
+    end
+    local function flushAll() for r = 1, T.h do flush(r) end end
+    local write, clear, clearLine, scroll = t.write, t.clear, t.clearLine, t.scroll
+    t.write = function(str) local r = T.y; write(str); flush(r) end
+    t.clear = function() clear(); flushAll() end
+    t.clearLine = function() local r = T.y; clearLine(); flush(r) end
+    t.scroll = function(n) scroll(n); flushAll() end
+    return t
+  end }
 
   -- loading
   local function loadf(path, mode, e)

@@ -85,8 +85,32 @@ local function drawHead()
   headWin.clear()
   headWin.setCursorPos(1, 1)
   local p = H.power.frac and (" pwr " .. math.floor(H.power.frac * 100) .. "%") or ""
-  headWin.write(util.trunc(("HUB #%d  %d/%d online%s  views %d  rej %d"):format(os.getComputerID(), on, total, p,
-    util.count(H.subs), net.stats.rejected), W))
+  local s = ("HUB #%d  %d/%d online%s  views %d  rej %d"):format(os.getComputerID(), on, total, p,
+    util.count(H.subs), net.stats.rejected)
+  if #s > W then
+    s = ("#%d %d/%d on%s v%d r%d"):format(os.getComputerID(), on, total, p, util.count(H.subs), net.stats.rejected)
+  end
+  if util.logOffset > 0 then
+    local tag = " [log -" .. util.logOffset .. " PgDn]"
+    s = util.trunc(s, math.max(0, W - #tag)) .. tag
+  end
+  headWin.write(util.trunc(s, W))
+end
+
+-- PgUp / PgDn and the mouse wheel scroll the log back and forth.
+local function scrollLoop()
+  while true do
+    local ev, a = os.pullEvent()
+    local _, lh = logWin.getSize()
+    local step
+    if ev == "key" and a == keys.pageUp then step = lh - 1
+    elseif ev == "key" and a == keys.pageDown then step = -(lh - 1)
+    elseif ev == "mouse_scroll" then step = -a * 3 end
+    if step then
+      util.scrollLog(step)
+      drawHead()
+    end
+  end
 end
 
 ---------------------------------------------------------------- snapshots for views
@@ -313,6 +337,7 @@ local function shellLoop()
     if not ok then error(line, 0) end -- Ctrl+T
     if line and line ~= "" then
       hist[#hist + 1] = line
+      if util.logOffset > 0 then util.scrollLog(-util.logOffset) end
       util.log("I", "> " .. line)
       for _, l in ipairs(CMD.exec(line, { src = "terminal", user = "terminal" })) do util.log(" ", l) end
       publish(false)
@@ -322,7 +347,7 @@ end
 
 ---------------------------------------------------------------- embedded views
 
-local loops = { netLoop, jobLoop, tickLoop, shellLoop }
+local loops = { netLoop, jobLoop, tickLoop, shellLoop, scrollLoop }
 
 local function localClient(kind)
   local c = { model = nil, hist = {}, connected = true, hub = os.getComputerID(), kind = kind }
