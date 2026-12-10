@@ -61,6 +61,50 @@ check(pocket.alive and not pocket.crashed and pocket.files["fm/code/views/pocket
 check(not pocket.files["install.lua"] and not pocket.files["fm/secret"], "installer copy and loose secret removed")
 check(pocket.label == nil, "floppy label removed from the pocket")
 
+print("== custom profile edited on the hub, tank_level driver, try tool")
+hub.files["fm/code/profiles/test/tank.lua"] = [[
+return {
+  extends = "default",
+  discover = false,
+  switch = false,
+  sensors = { water = { driver = "tank_level", tank = "tank_0", capacity = 32000, role = "output" } },
+  collect = function(ctx, report)
+    if (report.gauges.tank_fill or 0) > 0.5 then report.flags.half_full = true end
+  end,
+}
+]]
+SIM.boot(hub) -- what `reboot` on the hub does after an in-game edit
+local tankAmount = 30000
+local function tank() return { types = { "fluid_storage" }, methods = {
+  tanks = function() return { { name = "minecraft:water", amount = tankAmount } } end } } end
+local ta = SIM.computer(6, "test/tank", { program = "disk/install.lua" })
+for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then ta.files[k] = v end end
+ta.args, ta.nextProgram = { "agent" }, "/startup.lua"
+ta.peripherals = { back = modem(), tank_0 = tank() }
+SIM.boot(ta)
+SIM.run(40)
+local tm = SIM.mod(hub, "hub.registry").get("test/tank")
+local fl = {}
+for _, f in ipairs(tm and tm.flags or {}) do fl[f] = true end
+check(tm and tm.profile == "test/tank", "agent loaded the profile added on the hub (" .. tostring(tm and tm.profile) .. ")")
+check(tm and math.abs((tm.gauges.tank_fill or 0) - 30000 / 32000) < 1e-6, "tank_level reports the fill")
+check(fl.half_full and not fl.output_full, "collect hook flag set, output_full not yet")
+tankAmount = 31500
+SIM.run(15)
+fl = {}
+for _, f in ipairs(tm.flags or {}) do fl[f] = true end
+check(fl.output_full, "output_full above 95%")
+
+local tr = SIM.computer(41, nil, { program = "/fm/code/agent/try.lua" })
+for k, v in pairs(hub.files) do if k:sub(1, 8) == "fm/code/" then tr.files[k] = v end end
+tr.args = { "tank_level", "tank=tank_0", "capacity=32000" }
+tr.peripherals = { tank_0 = tank() }
+SIM.boot(tr)
+SIM.run(10)
+local trOut = table.concat(tr.out, "\n")
+print("  " .. trOut:gsub("\n", "\n  "))
+check(trOut:find("gauge   tank_fill = 0.984") and trOut:find("flag    output_full"), "try tool runs a driver by hand")
+
 print("== update with a second bundle")
 local bundle2 = bundle:gsub("priority = 50,         %-%- load shedding", "priority = 51,         -- load shedding", 1)
 check(bundle2 ~= bundle, "made a changed bundle")

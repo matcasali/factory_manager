@@ -237,6 +237,9 @@ profile (B4.4).
 
 ### B4. Write the profile
 
+[PROFILES.md](PROFILES.md) explains profiles in full (merging, sensors, the `collect` hook, writing
+drivers). This section covers only the switch.
+
 A profile is a file named after the computer's label. The label `metals/iron_smelter` uses
 `profiles/metals/iron_smelter.lua`. A file `profiles/metals/_group.lua` applies to every factory in
 `metals/` that doesn't have its own file. Each profile only lists what differs from the default.

@@ -1,6 +1,7 @@
 # Setup guide
 
-For the touch screen and per-factory switches in depth, see [CONTROL.md](CONTROL.md).
+For the touch screen and per-factory switches in depth, see [CONTROL.md](CONTROL.md). For writing
+profiles and drivers, see [PROFILES.md](PROFILES.md).
 
 Everything talks over **ender modems**, so the hub and factories can be anywhere, in any dimension.
 The only manual step per factory is giving its computer a label.
