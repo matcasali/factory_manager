@@ -48,11 +48,11 @@ Empties a buffer into ME through an ME Bridge and counts what moved.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `from` | required* | Item buffer `name` |
+| `from` | required* | Item buffer `name` (a tank here is treated as `fluid_from`) |
 | `bridge` | `"auto"` | ME Bridge `name` |
 | `items` | all items found | List of item ids; `*` wildcards allowed |
 | `exclude` | none | Item ids to leave in the buffer; `*` wildcards allowed |
-| `fluid_from` | none | Fluid tank `name` to empty into ME |
+| `fluid_from` | none | Fluid tank `name` to empty into ME (CC `fluid_storage` or a Mekanism tank) |
 | `fluids` | all fluids found | List of fluid ids (exact) |
 | `chem_from` | none | Chemical tank `name` to empty into ME |
 | `chemicals` | required with `chem_from` | List of chemical ids (exact) |
@@ -100,7 +100,7 @@ Fill level of a fluid tank (CC `fluid_storage`).
 |---|---|---|
 | `tank` | required | Tank `name` |
 | `fluid` | all fluids | Only count this fluid id |
-| `capacity` | none | Tank size in mB; needed for a fill fraction |
+| `capacity` | none (Mekanism tanks report it) | Tank size in mB; needed for a fill fraction |
 | `role` | `"output"` | `"output"`: flag `output_full` at `high`. `"input"`: flag `no_input` at `low` |
 | `low` | `0.05` | Fraction for `no_input` |
 | `high` | `0.95` | Fraction for `output_full` |
@@ -111,7 +111,7 @@ Moves fluid from one tank to another and counts it (e.g. XP buffer to an ender t
 
 | Option | Default | Meaning |
 |---|---|---|
-| `from` | required | Source tank `name` (must have `pushFluid`) |
+| `from` | required | Source tank `name` (must have `pushFluid`: CC `fluid_storage`, not a Mekanism tank) |
 | `to` | required | Destination tank `name` |
 | `fluids` | all fluids found | List of fluid ids (exact) |
 | `limit` | as much as fits | Most mB per fluid per report |

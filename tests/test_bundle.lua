@@ -249,6 +249,51 @@ local gtext = table.concat(glines, "\n")
 check(gtext:find("\nmob  ") ~= nil or gtext:find("^mob  ") ~= nil, "groups command lists mob")
 check(gtext:find("\n  dreadful  2/2 run", 1, true) ~= nil, "groups command indents dreadful under mob")
 
+print("== Mekanism fluid tank emptied into ME")
+hub.files["fm/code/profiles/test/sludge.lua"] = [[
+return { extends = "default", discover = false, switch = false,
+  sensors = { sludge = { driver = "me_import", from = "basicFluidTank_0", bridge = "me_bridge_7" },
+              level = { driver = "tank_level", tank = "basicFluidTank_0", role = "output" } } }
+]]
+SIM.boot(hub)
+local MEK = { name = "industrialforegoing:sludge", amount = 0 }
+local mekTank = { types = { "basicFluidTank" }, methods = {
+  getStored = function() return { name = MEK.amount > 0 and MEK.name or "minecraft:empty", amount = MEK.amount } end,
+  getCapacity = function() return 32000 end,
+  getFilledPercentage = function() return MEK.amount / 32000 end } }
+local ME3 = {}
+local fluidBridge = { types = { "me_bridge" }, methods = {
+  isOnline = function() return true end, getCraftingCPUs = function() return {} end, getCells = function() return {} end,
+  importItem = function() return 0 end,
+  importFluid = function(target, filter)
+    if target ~= "basicFluidTank_0" then error("no target " .. tostring(target)) end
+    if filter.name ~= MEK.name then return 0 end
+    local n = MEK.amount
+    MEK.amount = 0
+    ME3[filter.name] = (ME3[filter.name] or 0) + n
+    return n
+  end } }
+local sl = SIM.computer(72, "test/sludge", { program = "disk/install.lua" })
+for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then sl.files[k] = v end end
+sl.args, sl.nextProgram = { "agent" }, "/startup.lua"
+sl.peripherals = { back = modem(), basicFluidTank_0 = mekTank, me_bridge_7 = fluidBridge }
+SIM.boot(sl)
+SIM.run(30)
+MEK.amount = 31000
+local Rs = SIM.mod(hub, "hub.registry")
+local sm = Rs.get("test/sludge")
+local sawFull = false
+for _ = 1, 3 do
+  SIM.run(5)
+  for _, f in ipairs(sm and sm.flags or {}) do if f == "output_full" then sawFull = true end end
+end
+SIM.run(10)
+check(sm and sm.counters["fluid:industrialforegoing:sludge"] == 31000 and MEK.amount == 0 and ME3[MEK.name] == 31000,
+  "Mekanism tank given as `from` is emptied into ME and counted (" .. tostring(sm and sm.counters["fluid:industrialforegoing:sludge"]) .. ")")
+local sf = {}
+for _, f in ipairs(sm and sm.flags or {}) do sf[#sf + 1] = f end
+check(#sf == 0, "no fault flags on the Mekanism tank (" .. table.concat(sf, " ") .. ")")
+
 print("== nested groups on the pocket and the dashboard")
 SIM.run(70) -- a minute tick sends group graphs
 local pd = pocket.native.dump()

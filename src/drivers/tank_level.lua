@@ -19,7 +19,7 @@ local D = { kind = "sensor", name = "tank_level" }
 
 function D.init(cfg, ctx)
   if not cfg.tank or not peripheral.isPresent(cfg.tank) then return nil, "tank " .. tostring(cfg.tank) .. " not found" end
-  if not util.hasMethod(cfg.tank, "tanks") then return nil, cfg.tank .. " has no tanks() method" end
+  if not util.isFluidHolder(cfg.tank) then return nil, cfg.tank .. " is not a fluid tank (no tanks() or getStored())" end
   return {
     tank = cfg.tank, fluid = cfg.fluid, capacity = cfg.capacity, role = cfg.role or "output",
     low = cfg.low or 0.05, high = cfg.high or 0.95, gauge = cfg.gauge or "tank_fill",
@@ -28,14 +28,15 @@ function D.init(cfg, ctx)
 end
 
 function D.read(st, rep, ctx)
-  local list = util.get(st.tank, "tanks")
-  if type(list) ~= "table" then ctx.flag(rep, "missing:" .. st.tank); return end
+  local list, cap = util.fluidsIn(st.tank)
+  if not list then ctx.flag(rep, "missing:" .. st.tank); return end
   local amount = 0
-  for _, t in pairs(list) do
-    if not st.fluid or t.name == st.fluid then amount = amount + (t.amount or 0) end
+  for _, t in ipairs(list) do
+    if not st.fluid or t.name == st.fluid then amount = amount + t.amount end
   end
-  if st.capacity and st.capacity > 0 then
-    local fill = amount / st.capacity
+  local capacity = st.capacity or cap -- Mekanism tanks report their own size
+  if capacity and capacity > 0 then
+    local fill = amount / capacity
     ctx.gaugeMax(rep, st.gauge, fill)
     if st.role == "output" and fill >= st.high then ctx.flag(rep, "output_full") end
     if st.role == "input" and fill <= st.low then ctx.flag(rep, "no_input") end

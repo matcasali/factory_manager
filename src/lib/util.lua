@@ -17,6 +17,33 @@ function M.get(name, method, ...)
   return nil, r[2]
 end
 
+-- Fluids in a tank: list of { name, amount } and the capacity if known, or nil.
+-- Works with CC's generic fluid_storage (tanks()) and Mekanism tanks, which have their
+-- own peripheral with getStored() / getCapacity() instead.
+function M.fluidsIn(name)
+  local list = M.get(name, "tanks")
+  if type(list) == "table" then
+    local out = {}
+    for _, t in pairs(list) do
+      if type(t) == "table" and t.name then out[#out + 1] = { name = t.name, amount = t.amount or 0 } end
+    end
+    return out
+  end
+  local s = M.get(name, "getStored")
+  if type(s) == "table" then
+    local cap = M.get(name, "getCapacity")
+    local out = {}
+    if s.name and s.name ~= "minecraft:empty" and (s.amount or 0) > 0 then out[1] = { name = s.name, amount = s.amount } end
+    return out, type(cap) == "number" and cap or nil
+  end
+  return nil
+end
+
+function M.isFluidHolder(name)
+  return M.hasMethod(name, "tanks") or (M.hasMethod(name, "getStored") and M.hasMethod(name, "getCapacity")
+    and not M.hasMethod(name, "getEnergy") and not M.typeMatches(name, "chemical"))
+end
+
 local methodCache = {}
 function M.hasMethod(name, method)
   local m = methodCache[name]

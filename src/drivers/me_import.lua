@@ -15,10 +15,10 @@
 --   fluid_from = tank name, fluids = nil | { "minecraft:water" }   (optional)
 --   chem_from  = tank name, chemicals = { "mekanism:hydrogen" }     (optional, names required)
 --
--- API assumption (AP 0.8.1a, given as verified): bridge.importItem(target, filter)
--- returns the number moved. importFluid/importChemical are assumed to take the same
--- (target, filter) order and to return mB moved. If an in-game test shows a
--- different order, change only IMPORT_ARGS below.
+-- AP 0.8.1a (checked in its jar): importItem / importFluid / importChemical all take
+-- (target peripheral name, filter table) and return the amount moved; a filter
+-- without `amount` moves everything that matches. The bridge finds the target by its
+-- network name, so the tank or barrel must be on the same wired network.
 
 local util = require("lib.util")
 
@@ -64,6 +64,13 @@ end
 function D.init(cfg, ctx)
   local bridge = util.findName(D.isBridge, cfg.bridge)
   if not bridge then return nil, "no ME Bridge" end
+  -- `from` naming a tank (no item slots) means fluid_from
+  if cfg.from and not cfg.fluid_from and peripheral.isPresent(cfg.from)
+    and not util.hasMethod(cfg.from, "list") and util.isFluidHolder(cfg.from) then
+    ctx.log("me_import: " .. cfg.from .. " is a tank, importing its fluid")
+    cfg = util.merge(cfg, { fluid_from = cfg.from })
+    cfg.from = nil
+  end
   if not cfg.from and not cfg.fluid_from and not cfg.chem_from then return nil, "me_import needs from/fluid_from/chem_from" end
   for _, k in ipairs({ "from", "fluid_from", "chem_from" }) do
     if cfg[k] and not peripheral.isPresent(cfg[k]) then return nil, k .. " " .. cfg[k] .. " not found" end
@@ -136,8 +143,9 @@ function D.read(st, rep, ctx)
     local names = st.fluids
     if not names then
       names = {}
-      local tanks = util.get(st.fluid_from, "tanks")
-      for _, t in pairs(tanks or {}) do if t.name and t.amount and t.amount > 0 then names[#names + 1] = t.name end end
+      local list = util.fluidsIn(st.fluid_from)
+      if not list then ctx.flag(rep, "missing:" .. st.fluid_from); return end
+      for _, t in ipairs(list) do if t.amount > 0 then names[#names + 1] = t.name end end
     end
     if meter(st, rep, ctx, "fluid", st.fluid_from, names) > 0 then ctx.active(rep) end
   end
