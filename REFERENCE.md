@@ -1,0 +1,186 @@
+# Profile and driver reference
+
+Every profile key and driver option, without the explanations. Explanations and examples are in
+[PROFILES.md](PROFILES.md). `name` means a peripheral name as shown by `peripherals`; `"auto"` means
+the first matching peripheral on the computer's network.
+
+## Profile
+
+File: `src/profiles/<label>.lua`, else `<group>/_group.lua` up the label path, else `default.lua`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `extends` | profile name | `"default"` | Parent profile |
+| `priority` | number | `50` | Load shedding order: lower is paused first; `>= 100` never paused |
+| `produces` | list of item ids | learned from counters | Items this factory makes (for stock rules) |
+| `primary` | counter key | busiest output | Counter shown in sparklines and used for "no output" checks |
+| `default_on` | bool | `true` | State before the hub has ever answered |
+| `report_interval` | seconds | `5` | Time between reports |
+| `active_window` | seconds | `60` | No activity for this long: "running" becomes "idle" |
+| `screen` | bool | `true` | Draw the local status screen on a monitor |
+| `discover` | bool | `true` | Add drivers for unnamed peripherals automatically |
+| `discover_buffers` | list of type patterns | `{ "barrel" }` | Inventories that become `me_import` (needs an ME Bridge) |
+| `discover_inventories` | list of type patterns | `{ "chest" }` | Inventories that become `inventory_buffer` |
+| `sensors` | table: id -> config | `{}` | Named sensors. `id = false` removes an inherited one |
+| `switch` | config, list of configs, or `false` | `{ driver = "auto" }` | How to switch the factory |
+| `collect` | `function(ctx, report)` | none | Runs after all drivers, before the report is sent |
+
+Merge rules: plain values and lists replace the parent's. Key/value tables merge. `sensors` merges
+per id. `switch` and `collect` replace.
+
+Discovery order (first match wins per peripheral): `me_import`, `energy_detector`, `energy_storage`,
+`inventory_buffer`.
+
+`switch = { driver = "auto" }` uses the first that exists: every Redstone Relay (all sides), else every
+Mekanism machine with redstone control, else the computer's free sides. A signal means off.
+
+## Sensors
+
+### `me_import`
+Empties a buffer into ME through an ME Bridge and counts what moved.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `from` | required* | Item buffer `name` |
+| `bridge` | `"auto"` | ME Bridge `name` |
+| `items` | all items found | List of item ids; `*` wildcards allowed |
+| `exclude` | none | Item ids to leave in the buffer; `*` wildcards allowed |
+| `fluid_from` | none | Fluid tank `name` to empty into ME |
+| `fluids` | all fluids found | List of fluid ids (exact) |
+| `chem_from` | none | Chemical tank `name` to empty into ME |
+| `chemicals` | required with `chem_from` | List of chemical ids (exact) |
+
+\* at least one of `from`, `fluid_from`, `chem_from`.
+Counters: `item:<id>`, `fluid:<id>`, `chem:<id>`. Flags: `export_blocked`, `output_full`,
+`me_offline`, `me_error`.
+
+### `energy_detector`
+FE flow through an Energy Detector, integrated into a counter.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `detector` | `"auto"` | Energy Detector `name` |
+| `counter` | `"fe:in"` | Counter key (e.g. `"fe:out"` for a generator) |
+| `active` | `true` | Treat non-zero flow as activity |
+
+Gauge: `fe_in_rate` for `fe:in`, `fe_out_rate` for `fe:out` (`<counter>_rate`), in FE/t.
+
+### `energy_storage`
+Energy stored in anything with `getEnergy` / `getEnergyCapacity`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `target` | first found | Storage `name` |
+| `low` | `0.01` | Fraction below which `no_power` is raised; `false` = never |
+
+Gauges: `energy`, `energy_max` (summed over storages). Flag: `no_power`.
+
+### `inventory_buffer`
+Fill level of an inventory; nothing is moved.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `target` | required | Inventory `name` |
+| `role` | `"output"` | `"output"`: flag `output_full` when every slot is used. `"input"`: flag `no_input` when empty |
+| `count` | `false` | Also count items as they appear (`item:<id>`); increases only |
+
+Gauge: `buffer_fill` (0..1, by slots).
+
+### `tank_level`
+Fill level of a fluid tank (CC `fluid_storage`).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `tank` | required | Tank `name` |
+| `fluid` | all fluids | Only count this fluid id |
+| `capacity` | none | Tank size in mB; needed for a fill fraction |
+| `role` | `"output"` | `"output"`: flag `output_full` at `high`. `"input"`: flag `no_input` at `low` |
+| `low` | `0.05` | Fraction for `no_input` |
+| `high` | `0.95` | Fraction for `output_full` |
+| `gauge` | `"tank_fill"` | Gauge name (fraction with `capacity`, else mB) |
+
+### `fluid_transfer`
+Moves fluid from one tank to another and counts it (e.g. XP buffer to an ender tank).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `from` | required | Source tank `name` (must have `pushFluid`) |
+| `to` | required | Destination tank `name` |
+| `fluids` | all fluids found | List of fluid ids (exact) |
+| `limit` | as much as fits | Most mB per fluid per report |
+| `counter` | `"fluid:<id>"` | Counter key |
+
+Gauges: `fluid_moved`, `source_mb`. Flag: `transfer_blocked`.
+
+## Switches
+
+### `redstone`
+Redstone from the computer's sides or a Redstone Relay.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `relay` | none (computer sides) | `"auto"` or a Redstone Relay `name` |
+| `sides` | `"all"` with a relay, `"free"` without | `"all"`, `"free"` (sides with no peripheral), or a list like `{ "back", "top" }` |
+| `signal_when` | `"off"` | `"off"`: signal stops the factory. `"on"`: signal runs it |
+| `strength` | `15` | Signal strength 1-15 |
+
+### `power_gate`
+Sets an Energy Detector's transfer limit to 0 when off.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `detector` | `"auto"` | Energy Detector `name` |
+| `on_limit` | limit found at first start | FE/t limit when on |
+
+### `mek_redstone_mode`
+Sets Mekanism machines' redstone control mode.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `machines` | `"all"` | `"all"` on the network, or a list of `name`s |
+| `on_mode` | `"DISABLED"` | Mode when on |
+| `off_mode` | `"HIGH"` | Mode when off |
+
+### Switch forms
+
+```lua
+switch = { driver = "auto" }
+switch = { driver = "redstone", ... }
+switch = { { driver = "power_gate", ... }, { driver = "redstone", ... } }   -- all of them
+switch = false                                                             -- monitor only
+```
+
+## `collect(ctx, report)`
+
+| `report.` | |
+|---|---|
+| `counters` | key -> total (read only; use `ctx.add`) |
+| `gauges` | key -> number (read / write) |
+| `flags` | name -> true (read / write) |
+| `active`, `active_recent` | bool |
+| `desired`, `actual` | bool (`actual` may be nil) |
+| `state` | set to force `"running"`, `"idle"`, `"off"` or `"fault"` |
+
+| `ctx.` | |
+|---|---|
+| `add(key, n)` | Add to a counter (only up) |
+| `gauge(rep, key, v)` | Add to a gauge |
+| `gaugeMax(rep, key, v)` | Keep the largest value |
+| `flag(rep, name)` | Raise a flag |
+| `active(rep)` | Mark activity |
+| `now()` | Milliseconds (UTC) |
+| `log`, `warn`, `debug` | Logging |
+| `label`, `profile` | This computer's label and merged profile |
+
+## Keys and flags
+
+Counter key prefixes: `item:`, `fluid:`, `chem:` (outputs: used by stock rules and health checks),
+`fe:` (shown as FE/t), anything else (shown and graphed only).
+
+Gauges with meaning to the hub: `energy`, `energy_max` (energy bar; stored power for the power group),
+`fe_in_rate` (top consumers).
+
+| Flag | Severity |
+|---|---|
+| `missing:<name>`, `error:<name>`, `driver:<name>`, `switch_mismatch`, `still_running` | fault |
+| `output_full`, `no_input`, `no_power`, `export_blocked`, `me_offline`, `me_error`, `cannot_switch`, `transfer_blocked`, any other | warning |

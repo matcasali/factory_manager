@@ -1,6 +1,7 @@
 # Profiles and drivers
 
-How to tell a factory computer (an *agent*) what to measure and how to switch it. You usually only need
+How to tell a factory computer (an *agent*) what to measure and how to switch it. For a bare list
+of every option, see [REFERENCE.md](REFERENCE.md). You usually only need
 part 1 (profiles). Part 2 covers writing a new driver when none of the existing ones fits a block.
 
 - [How an agent works](#how-an-agent-works)
