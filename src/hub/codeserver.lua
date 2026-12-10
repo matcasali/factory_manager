@@ -210,6 +210,7 @@ function CS.floppy()
   pcall(peripheral.call, drive, "setDiskLabel", "factory installer")
   return { "installer written to " .. mount .. ". On a new computer: label it, insert, run",
     "  " .. mount .. "/install agent      (or: install view dashboard)",
+    "A pocket computer in the drive gets it directly: take it out, run  install view pocket",
     "The floppy holds the network secret: keep it out of other players' hands." }
 end
 

@@ -168,7 +168,7 @@ Install on their own computers (each needs an ender modem):
 
 ```
 disk/install view dashboard      main wall (advanced monitors, e.g. 8x6; text size is automatic; touch)
-disk/install view pocket         advanced pocket computer with an ender modem upgrade
+disk/install view pocket         advanced pocket computer, ender modem upgrade (see below)
 disk/install view chatbox        Chat Box: toasts on faults/recoveries, chat commands
 disk/install view signs          Create Display Links: 2-3 headline numbers
 disk/install view hud            Smart Glasses: empty when healthy, problem lines otherwise
@@ -176,6 +176,37 @@ disk/install view hud            Smart Glasses: empty when healthy, problem line
 
 Or set `embed.<view> = true` in the hub settings to run them inside the hub when the monitor / chat
 box / display link is attached to the hub itself.
+
+### Pocket computer
+
+You need an **advanced** pocket computer (plain ones have no touch or colour) with an **ender modem**
+upgrade: craft the pocket computer together with an ender modem.
+
+1. Turn the pocket on once (right-click with it, then Esc). This gives it a computer ID; it can't be
+   written to before that.
+2. Put the **pocket computer itself** into the hub's disk drive, in place of the floppy. CC:Tweaked
+   mounts a pocket computer in a drive like a floppy.
+3. At `hub>` type `floppy`. The installer and the secret are written straight onto the pocket.
+4. Take the pocket out, open it and run `install view pocket`. It reboots, fetches the pocket view from
+   the hub and shows the module list. The installer copy and the loose secret file are deleted.
+
+With the GitHub route you can instead run this on the pocket and type in the 64-character secret that
+`secret` shows on the hub:
+`wget run https://raw.githubusercontent.com/<you>/<repo>/main/src/boot/install.lua view pocket <you>/<repo>`
+
+Using it:
+
+| Do | Effect |
+|---|---|
+| Tap a module | Detail page: state, want / actual, last-hour graph, rates, energy, alerts |
+| Tap **ON** / **OFF** / **REBOOT** | Same as the dashboard buttons. The result shows on the bottom line |
+| Tap **<** or press Backspace | Back to the list |
+| Tap **!** (top right) | Show only modules with problems; tap again for all |
+| Mouse wheel or arrow keys | Scroll the list |
+
+The pocket runs while it's in your inventory, anywhere and in any dimension (ender modem). If it shows
+**no hub**, the hub is down or the pocket was installed with an old secret: repeat steps 2-4. Keep it
+safe: like the floppy, it holds the network secret, and anyone holding it can switch your factories.
 
 Per-computer view settings go in `/fm/view_settings.lua`:
 

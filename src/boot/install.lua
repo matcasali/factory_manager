@@ -2,6 +2,8 @@
 --   From the hub's installer floppy (has the secret):
 --     disk/install agent
 --     disk/install view dashboard|pocket|chatbox|signs|hud
+--   Pocket computers: put the pocket itself in the hub's disk drive, run `floppy` on the
+--   hub, take it out and run:  install view pocket
 --   From GitHub (one line, asks for the secret; the hub shows it with `secret`):
 --     wget run https://raw.githubusercontent.com/<owner>/<repo>/main/src/boot/install.lua agent <owner>/<repo> [branch]
 --   Hub (downloads the whole code tree from GitHub):
@@ -102,6 +104,13 @@ if not secret or #secret < 16 then print("missing or too short secret"); return 
 local old = fs.exists("/fm/config") and textutils.unserialize(readFile("/fm/config")) or {}
 old.secret, old.role, old.hub = secret, fullRole, hub or old.hub
 writeFile("/fm/config", textutils.serialize(old))
+
+-- Written onto this computer directly (a pocket or computer placed in the hub's disk drive
+-- while running `floppy`): drop the installer copy and the floppy's label.
+if fromDisk and here == "" then
+  for _, p in ipairs({ "/install.lua", "/fm/secret", "/fm/hub" }) do if fs.exists(p) then fs.delete(p) end end
+  if os.getComputerLabel() == "factory installer" then os.setComputerLabel(nil) end
+end
 print("Installed as " .. fullRole .. ". Rebooting...")
 sleep(1)
 os.reboot()

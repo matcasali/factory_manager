@@ -50,6 +50,17 @@ SIM.run(40)
 check(agent.alive and agent.files["fm/code/.version"], "agent netbooted from the bundle-installed hub")
 local v1 = agent.files["fm/code/.version"]
 
+print("== pocket computer placed in the hub's drive")
+local pocket = SIM.computer(20, "factory installer", { program = "install.lua" })
+for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then pocket.files[k:sub(6)] = v end end
+pocket.args, pocket.nextProgram = { "view", "pocket" }, "/startup.lua"
+pocket.peripherals = { back = modem() }
+SIM.boot(pocket)
+SIM.run(30)
+check(pocket.alive and not pocket.crashed and pocket.files["fm/code/views/pocket.lua"] ~= nil, "pocket installed from its own drive mount and netbooted")
+check(not pocket.files["install.lua"] and not pocket.files["fm/secret"], "installer copy and loose secret removed")
+check(pocket.label == nil, "floppy label removed from the pocket")
+
 print("== update with a second bundle")
 local bundle2 = bundle:gsub("priority = 50,         %-%- load shedding", "priority = 51,         -- load shedding", 1)
 check(bundle2 ~= bundle, "made a changed bundle")
