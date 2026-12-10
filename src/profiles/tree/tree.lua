@@ -1,0 +1,9 @@
+return {
+  extends = "default",
+  discover = false,
+  switch = {driver = "redstone", relay = "redstone_relay_4", sides = {"front"}},
+  sensors = {
+    loot = { driver = "me_import", from = "sophisticatedstorage:barrel_2" },
+    sludge = { driver = "me_import", from = "basicFluidTank_0" }
+  },
+}

@@ -3,6 +3,11 @@
 dofile(arg[3] .. "/sim.lua")
 local ROOT = arg[1] .. "/.."
 
+local OUT = arg[2] .. "/"
+local function writeOut(name, s)
+  if not __writefile(OUT .. name, s) then print("could not write " .. name) end
+end
+
 local passed, failed = 0, 0
 local function check(cond, what)
   if cond then passed = passed + 1; print("  ok   " .. what) else failed = failed + 1; print("  FAIL " .. what) end
@@ -54,6 +59,7 @@ print("== pocket computer placed in the hub's drive")
 local pocket = SIM.computer(20, "factory installer", { program = "install.lua" })
 for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then pocket.files[k:sub(6)] = v end end
 pocket.args, pocket.nextProgram = { "view", "pocket" }, "/startup.lua"
+pocket.recordTerm, pocket.termW, pocket.termH = true, 26, 20
 pocket.peripherals = { back = modem() }
 SIM.boot(pocket)
 SIM.run(30)
@@ -180,6 +186,135 @@ check(next(SHARED.slots) == nil and ME2["minecraft:blaze_rod"] == 10, "barrel em
 local bad = {}
 for _, m in ipairs({ bz, gn }) do for _, f in ipairs(m.flags or {}) do bad[#bad + 1] = m.label .. ":" .. f end end
 check(#bad == 0, "no false export_blocked from the other farm's items (" .. table.concat(bad, " ") .. ")")
+
+print("== nested groups: totals and sensors credited to a group")
+hub.files["fm/code/profiles/mob/dreadful/fire.lua"] = [[
+return { extends = "default", discover = false, switch = false,
+  sensors = {
+    power = { driver = "energy_detector", detector = "det_fire" },
+    xp = { driver = "fluid_transfer", from = "xp_buf2", to = "ender_2", group = "mob/dreadful" },
+    mainline = { driver = "energy_detector", detector = "det_main", group = "mob" },
+  } }
+]]
+hub.files["fm/code/profiles/mob/dreadful/ash.lua"] = [[
+return { extends = "default", discover = false, switch = false,
+  sensors = { power = { driver = "energy_detector", detector = "det_ash" } } }
+]]
+SIM.boot(hub)
+local function det(flow)
+  local d = { flow = flow, limit = 1e6 }
+  return { types = { "energy_detector" }, d = d, methods = {
+    getTransferRate = function() return d.flow end, getTransferRateLimit = function() return d.limit end,
+    setTransferRateLimit = function(n) d.limit = n end } }
+end
+local XP2 = { buf = 0, ender = 0 }
+local xp2 = { types = { "fluid_storage" }, methods = {
+  tanks = function() return XP2.buf > 0 and { { name = "mob:xp", amount = XP2.buf } } or {} end,
+  pushFluid = function(to, limit, name)
+    local n = math.min(XP2.buf, limit or 1000)
+    XP2.buf, XP2.ender = XP2.buf - n, XP2.ender + n
+    return n
+  end } }
+local ender2 = { types = { "fluid_storage" }, methods = { tanks = function() return { { name = "mob:xp", amount = XP2.ender } } end } }
+local fire = SIM.computer(70, "mob/dreadful/fire", { program = "disk/install.lua" })
+local ash = SIM.computer(71, "mob/dreadful/ash", { program = "disk/install.lua" })
+for _, c in ipairs({ fire, ash }) do
+  for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then c.files[k] = v end end
+  c.args, c.nextProgram = { "agent" }, "/startup.lua"
+end
+fire.peripherals = { back = modem(), det_fire = det(100), det_main = det(400), xp_buf2 = xp2, ender_2 = ender2 }
+ash.peripherals = { back = modem(), det_ash = det(50) }
+SIM.boot(fire); SIM.boot(ash)
+SIM.run(40)
+XP2.buf = 5000
+SIM.run(40)
+Rg = SIM.mod(hub, "hub.registry") -- the hub restarted above
+local now = SIM.mod(hub, "lib.util").now()
+local T = Rg.groupTree(now)
+local dr, mob = T["mob/dreadful"], T["mob"]
+check(dr and mob and dr.parent == "mob" and mob.kids[1] == "mob/dreadful", "mob/dreadful nests under mob")
+check(dr and dr.n == 2 and mob and mob.n == 4, "group counts include subgroups (" .. tostring(dr and dr.n) .. ", " .. tostring(mob and mob.n) .. ")")
+local fm = Rg.get("mob/dreadful/fire")
+check(dr and dr.own["fluid:mob:xp"] and dr.hour["fluid:mob:xp"] == 5000 and not fm.counters["fluid:mob:xp"],
+  "XP is credited to mob/dreadful, not to the farm (" .. tostring(dr and dr.hour["fluid:mob:xp"]) .. ")")
+check(mob and mob.hour["fluid:mob:xp"] == 5000, "subgroup totals roll up to the parent")
+local fireFE, ashFE = Rg.hourTotal(fm, "fe:in"), Rg.hourTotal(Rg.get("mob/dreadful/ash"), "fe:in")
+check(dr and fireFE > 0 and ashFE > 0 and dr.hour["fe:in"] == fireFE + ashFE, "group power = sum of its farms")
+local mainFE = Rg.hourTotal(SIM.mod(hub, "hub.registry").gsrc("mob", "mob/dreadful/fire"), "fe:in")
+check(mob and mob.own["fe:in"] and mainFE > fireFE + ashFE and mob.hour["fe:in"] == mainFE,
+  "power measured for mob replaces the sum below it (" .. tostring(mob and mob.hour["fe:in"]) .. " vs " .. mainFE .. ")")
+local glines = SIM.mod(hub, "hub.commands").exec("groups", { src = "terminal" })
+print("  " .. table.concat(glines, "\n  "))
+local gtext = table.concat(glines, "\n")
+check(gtext:find("\nmob  ") ~= nil or gtext:find("^mob  ") ~= nil, "groups command lists mob")
+check(gtext:find("\n  dreadful  2/2 run", 1, true) ~= nil, "groups command indents dreadful under mob")
+
+print("== nested groups on the pocket and the dashboard")
+SIM.run(70) -- a minute tick sends group graphs
+local pd = pocket.native.dump()
+writeOut("pocket_tree.txt", pd)
+check(pd:find("\n%- MOB") ~= nil and pd:find("\n %- DREADFUL") ~= nil, "pocket shows the group tree indented")
+local py = 0
+for line in (pd .. "\n"):gmatch("(.-)\n") do py = py + 1; if line:find("DREADFUL", 1, true) then break end end
+pocket.queue[#pocket.queue + 1] = table.pack("mouse_click", 1, 8, py)
+SIM.run(2)
+pd = pocket.native.dump()
+writeOut("pocket_group.txt", pd)
+check(pd:find("MOB/DREADFUL", 1, true) and pd:find("xp (mB)", 1, true) and pd:find("fire", 1, true), "pocket group page shows totals and members")
+
+local function monitor(bx, by)
+  local function size(sc)
+    return math.floor((bx - 0.3125) * 64 / (6 * sc) + 0.5), math.floor((by - 0.3125) * 64 / (9 * sc) + 0.5)
+  end
+  local w0, h0 = size(1)
+  local t = SIM.makeTerm(w0, h0, true)
+  local scale = 1
+  t.setTextScale = function(sc) scale = sc; t._T.w, t._T.h = size(sc); t._T.rows = {} end
+  t.getTextScale = function() return scale end
+  return { types = { "monitor" }, mainThread = false, methods = t, term = t }
+end
+local dash = SIM.computer(30, nil, { program = "disk/install.lua" })
+for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then dash.files[k] = v end end
+dash.args, dash.nextProgram = { "view", "dashboard" }, "/startup.lua"
+dash.peripherals = { back = modem(), monitor_0 = monitor(8, 6) }
+SIM.boot(dash)
+SIM.run(80)
+local mt = dash.peripherals.monitor_0.term
+local dd = mt.dump()
+writeOut("dashboard_tree.txt", dd)
+local function rowOf(pat)
+  local y = 0
+  for line in (mt.dump() .. "\n"):gmatch("(.-)\n") do
+    y = y + 1
+    local x = line:find(pat, 1, true)
+    if x then return x, y, line end
+  end
+end
+local _, my, mline = rowOf("[-] MOB")
+local dx, dy, dline = rowOf("[-] DREADFUL")
+check(my and dy and dy > my and dx > (mline:find("[-] MOB", 1, true)), "dashboard nests DREADFUL under MOB, indented")
+check(dline and dline:find("xp (mB)", 1, true) ~= nil, "group header shows the group's own XP rate")
+dash.queue[#dash.queue + 1] = table.pack("monitor_touch", "monitor_0", dx + 6, dy)
+SIM.run(2)
+dd = mt.dump()
+writeOut("dashboard_group.txt", dd)
+check(dd:find("MOB / DREADFUL", 1, true) and dd:find("MEMBERS", 1, true) and dd:find("TOTALS", 1, true), "tapping a group header opens the group page")
+check(dd:find("measured for the whole group", 1, true) ~= nil, "group page marks what is measured for the group")
+local fx, fy = rowOf("fire")
+dash.queue[#dash.queue + 1] = table.pack("monitor_touch", "monitor_0", fx, fy)
+SIM.run(2)
+check(mt.dump():find("mob/dreadful/fire", 1, true) ~= nil, "member row opens the farm's page")
+local bx2, by2 = rowOf("< BACK")
+dash.queue[#dash.queue + 1] = table.pack("monitor_touch", "monitor_0", bx2 + 1, by2)
+SIM.run(2)
+check(mt.dump():find("MEMBERS", 1, true) ~= nil, "BACK returns to the group page")
+dash.queue[#dash.queue + 1] = table.pack("monitor_touch", "monitor_0", bx2 + 1, by2)
+SIM.run(2)
+local fx2, fy2 = rowOf("[-] DREADFUL")
+dash.queue[#dash.queue + 1] = table.pack("monitor_touch", "monitor_0", fx2 + 1, fy2)
+SIM.run(2)
+check(rowOf("[+] DREADFUL") ~= nil and rowOf("ash") == nil, "[-] folds a group")
+check(dash.alive and not dash.crashed, "dashboard running (" .. tostring(dash.crashed) .. ")")
 
 print("== update with a second bundle")
 local bundle2 = bundle:gsub("priority = 50,         %-%- load shedding", "priority = 51,         -- load shedding", 1)

@@ -16,7 +16,7 @@ function Client.connect(kind)
   local modem, err = net.openModem(cfg.modem)
   if not modem then error(err, 0) end
 
-  local c = { model = nil, hist = {}, connected = false, hub = cfg.hub, kind = kind, lastState = 0 }
+  local c = { model = nil, hist = {}, ghist = {}, connected = false, hub = cfg.hub, kind = kind, lastState = 0 }
   local results = {}
   local codeVersion = store.readFile("/fm/code/.version")
 
@@ -43,7 +43,7 @@ function Client.connect(kind)
       c.model, c.connected, c.lastState = b, true, util.now()
       os.queueEvent("fm_model")
     elseif msg.t == "HIST" then
-      c.hist = b.series or {}
+      c.hist, c.ghist = b.series or {}, b.groups or {}
       os.queueEvent("fm_model")
     elseif msg.t == "EVENT" then
       os.queueEvent("fm_event", b)

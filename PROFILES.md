@@ -133,6 +133,41 @@ Peripherals named in `sensors` are skipped by discovery. Set `discover = false` 
 the sensors you listed and nothing else. That's the safest choice for a factory that shares a wired
 network with other things.
 
+### Group figures
+
+Groups come from labels and nest to any depth: `mob/dreadful/fire` is in `mob/dreadful`, which is in
+`mob`. Every group gets totals for everything below it (rates, last-hour totals, power use, how many
+factories are running), on the dashboard's group rows and group page, the pocket and `groups` on the
+hub. Nothing to set up for that.
+
+Some things can only be measured for a group as a whole, like the XP of two farms that share one
+ender tank, or the power line feeding every mob farm. Give that sensor `group = "<path>"` and its
+numbers go to that group instead of the factory whose computer reads it:
+
+```lua
+-- profiles/mob/dreadful/fire.lua (any computer on the right network can do the reading)
+sensors = {
+  loot  = { driver = "me_import", from = "sophisticatedstorage:barrel_1" },
+  power = { driver = "energy_detector", detector = "energy_detector_3" },              -- this farm
+  xp    = { driver = "fluid_transfer", from = "xp_buffer_0", to = "ender_tank_0",
+            group = "mob/dreadful" },                                                    -- both farms' XP
+  main  = { driver = "energy_detector", detector = "energy_detector_9", group = "mob" }, -- every mob farm
+},
+```
+
+- A group's figure for a counter is what is measured for the group itself, if anything is, and
+  otherwise the sum of everything below it. Above, `mob`'s power is the main line's detector, not
+  the sum of the farms' detectors (no double counting), while `mob/dreadful`'s power is the sum of
+  its farms. Screens draw measured-for-the-group figures in blue.
+- Counters and gauges of a group sensor go to the group. Its flags (`missing:xp`,
+  `transfer_blocked`...) still show on the factory that reads it, since that's where you fix them,
+  and it never makes that factory count as running.
+- Use one computer per group measurement. If two computers credit the same counter to the same group,
+  both are added.
+- The group doesn't need a computer of its own, and its path doesn't have to be above the reading
+  computer's label (it usually is).
+- Group figures are not used by stock rules; those still go by the factories that make the item.
+
 ### 1.5 The switch
 
 ```lua

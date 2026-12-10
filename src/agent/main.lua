@@ -36,6 +36,7 @@ if type(counters) ~= "table" or type(counters.c) ~= "table" then
   -- gen identifies this counter series; the hub rebases when it changes (disk wiped)
   counters = { gen = ("%x%x"):format(os.getComputerID(), os.epoch("utc")), c = {} }
 end
+counters.g = type(counters.g) == "table" and counters.g or {} -- group path -> counters (sensors with group = ...)
 local countersDirty = true
 
 local saved = store.load(DESIRED)
@@ -140,14 +141,49 @@ local function helloBody()
   }
 end
 
+-- A sensor with `group = "mob/dreadful"` counts for that group instead of this factory:
+-- its counters and gauges go to rep.groups[path]; its flags stay here (this computer
+-- is where it gets fixed) and it never marks this factory active.
+local function groupPath(cfg)
+  local g = type(cfg.group) == "string" and cfg.group:gsub("^/+", ""):gsub("/+$", "") or ""
+  return g ~= "" and g or nil
+end
+
+local function groupScope(path, rep)
+  rep.groups = rep.groups or {}
+  local gr = rep.groups[path]
+  if not gr then
+    counters.g[path] = counters.g[path] or {}
+    gr = { counters = counters.g[path], gauges = {} }
+    rep.groups[path] = gr
+  end
+  local grep = setmetatable({ counters = gr.counters, gauges = gr.gauges, flags = rep.flags }, {
+    __index = rep,
+    __newindex = function(_, k, v) if k ~= "active" then rep[k] = v end end,
+  })
+  local gctx = setmetatable({
+    add = function(key, delta)
+      if delta and delta ~= 0 then
+        gr.counters[key] = (gr.counters[key] or 0) + delta
+        countersDirty = true
+      end
+    end,
+    active = function() end,
+  }, { __index = ctx })
+  return grep, gctx
+end
+
 local function collect()
   local rep = { counters = counters.c, gauges = {}, flags = {}, active = false }
   for _, p in ipairs(problems) do rep.flags[p] = true end
 
   local tasks = {}
   for _, s in ipairs(sensors) do
+    local srep, sctx = rep, ctx
+    local gp = groupPath(s.cfg)
+    if gp then srep, sctx = groupScope(gp, rep) end
     tasks[#tasks + 1] = function()
-      local ok, err = pcall(s.driver.read, s.st, rep, ctx)
+      local ok, err = pcall(s.driver.read, s.st, srep, sctx)
       if not ok then rep.flags["error:" .. s.id] = true; util.err(s.id, err) end
     end
   end
@@ -209,6 +245,10 @@ local function sendReport()
     gauges = rep.gauges, flags = flags, desired = desired, actual = actual,
     up = math.floor((util.now() - startedAt) / 1000),
   }
+  if rep.groups then
+    body.gc, body.gg = {}, {}
+    for path, gr in pairs(rep.groups) do body.gc[path], body.gg[path] = gr.counters, gr.gauges end
+  end
   lastReport = body
   if countersDirty then
     local ok, err = store.save(COUNTERS, counters)

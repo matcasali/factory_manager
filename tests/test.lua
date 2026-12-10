@@ -125,6 +125,9 @@ end
 local hub = SIM.computer(1, "hub", { program = "/fm/code/hub/main.lua" })
 hub.recordTerm = true
 SIM.copyTree(hub, SRC, "/fm/code")
+-- profiles the test world needs that are not shipped in src/
+local FIXTURES = { ["profiles/metals/iron_smelter.lua"] = __readfile(arg[3] .. "/fixtures/profiles/metals/iron_smelter.lua") }
+for rel, body in pairs(FIXTURES) do SIM.writeFile(hub, "/fm/code/" .. rel, body) end
 SIM.writeFile(hub, "/fm/config", textutils.serialize({ secret = SECRET, role = "hub" }))
 SIM.writeFile(hub, "/fm/hub_settings.lua", [[
 return { embed = { dashboard = true, chatbox = true, signs = true, hud = true }, shed = { step = 30 }, github = { repo = "test/repo", branch = "main", path = "src/" } }
@@ -367,11 +370,12 @@ SIM.http = { get = function(req)
   if url:find("/git/trees/") then
     local parts = {}
     for _, r in ipairs(walk(SRC, "", {})) do parts[#parts + 1] = ('{"path":"src/%s","type":"blob"}'):format(r) end
+    for rel in pairs(FIXTURES) do parts[#parts + 1] = ('{"path":"src/%s","type":"blob"}'):format(rel) end
     parts[#parts + 1] = '{"path":"README.md","type":"blob"}'
     return respond('{"sha":"t1","truncated":false,"tree":[' .. table.concat(parts, ",") .. ']}')
   end
   local rel = url:match("/c0ffee00112233/src/(.+)$")
-  if rel then return respond(OVERRIDE[rel] or __readfile(SRC .. "/" .. rel)) end
+  if rel then return respond(OVERRIDE[rel] or FIXTURES[rel] or __readfile(SRC .. "/" .. rel)) end
   return nil, "404 " .. url
 end }
 for _, c in pairs(SIM.computers) do if c.env then c.env.http = SIM.http end end
@@ -411,14 +415,27 @@ local function touch(x, y) hub.queue[#hub.queue + 1] = table.pack("monitor_touch
 local gx, gy = findRow(" METALS ")
 check(gy ~= nil, "METALS group header drawn")
 if not gy then print(mon.dump()); print(hub.files["fm/log.txt"]) end
-touch(gx + 2, gy)
+local function chip(y)
+  local n = 0
+  for line in (mon.dump() .. "\n"):gmatch("(.-)\n") do
+    n = n + 1
+    if n == y then return (line:find("O[NF]F? +$")) end
+  end
+end
+touch(chip(gy) + 1, gy)
 SIM.run(5)
-check(iron.peripherals.energy_detector_0.d.limit == 0, "tapping the group header switched metals off")
+check(iron.peripherals.energy_detector_0.d.limit == 0, "the group's ON chip switched metals off")
 gx, gy = findRow(" METALS ")
 writeOut("dashboard_group_off.txt", mon.dump())
-touch(gx + 2, gy)
+touch(chip(gy) + 1, gy)
 SIM.run(5)
-check(iron.peripherals.energy_detector_0.d.limit == 2000, "tapping again switched metals on")
+check(iron.peripherals.energy_detector_0.d.limit == 2000, "tapping the chip again switched metals on")
+touch(gx + 2, gy)
+SIM.run(2)
+writeOut("dashboard_group_page.txt", mon.dump())
+check(mon.dump():find("MEMBERS", 1, true) and mon.dump():find("iron_smelter", 1, true), "tapping the group name opens the group page")
+touch(3, 1)
+SIM.run(2)
 local tx, ty = findRow("iron_smelter")
 touch(tx, ty + 1)
 SIM.run(2)

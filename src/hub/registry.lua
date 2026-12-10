@@ -1,9 +1,12 @@
 -- Module registry: identity, counters -> rates and 1-hour history, liveness, alerts.
+-- Also group sources: counters a factory computer credits to a group (sensors with
+-- group = "path"), kept per (group, computer), and the group tree with totals.
 local util = require("lib.util")
 local store = require("lib.store")
 
 local R = {}
 local REG_FILE, HIST_FILE = "/fm/state/registry", "/fm/state/history"
+local GRP_FILE, GHIST_FILE = "/fm/state/groups", "/fm/state/ghistory"
 local HIST_LEN = 60 -- one-minute buckets
 
 local H -- hub state, set by init
@@ -22,6 +25,19 @@ function R.init(hub)
     m.rate = {}
     H.modules[label] = m
   end
+  -- group sources: path -> label -> record
+  H.gsrc = {}
+  local gsaved, ghist = store.load(GRP_FILE, {}), store.load(GHIST_FILE, {})
+  for path, srcs in pairs(gsaved) do
+    for label, r in pairs(srcs) do
+      local hh = ghist[path] and ghist[path][label]
+      r.hist = hh and hh.h or {}
+      r.hmin = hh and hh.m or minuteOf(util.now())
+      r.rate, r.gauges = {}, {}
+      H.gsrc[path] = H.gsrc[path] or {}
+      H.gsrc[path][label] = r
+    end
+  end
 end
 
 local PERSIST = { "label", "group", "name", "id", "profile", "code", "priority", "prioOverride", "produces",
@@ -36,6 +52,13 @@ function R.save()
   end
   local ok, err = store.save(REG_FILE, out)
   if not ok then util.err("registry save:", err) end
+  local g = {}
+  for path, srcs in pairs(H.gsrc) do
+    g[path] = {}
+    for label, r in pairs(srcs) do g[path][label] = { counters = r.counters, gen = r.gen, lastSeen = r.lastSeen } end
+  end
+  ok, err = store.save(GRP_FILE, g)
+  if not ok then util.err("groups save:", err) end
 end
 
 function R.saveHistory()
@@ -43,6 +66,13 @@ function R.saveHistory()
   for label, m in pairs(H.modules) do hist[label] = { m = m.hmin, h = m.hist } end
   local ok, err = store.save(HIST_FILE, hist)
   if not ok then util.err("history save:", err) end
+  local g = {}
+  for path, srcs in pairs(H.gsrc) do
+    g[path] = {}
+    for label, r in pairs(srcs) do g[path][label] = { m = r.hmin, h = r.hist } end
+  end
+  ok, err = store.save(GHIST_FILE, g)
+  if not ok then util.err("group history save:", err) end
 end
 
 ---------------------------------------------------------------- module records
@@ -73,6 +103,10 @@ end
 
 function R.forget(label)
   H.modules[label] = nil
+  for path, srcs in pairs(H.gsrc) do
+    srcs[label] = nil
+    if not next(srcs) then H.gsrc[path] = nil end
+  end
   H.dirty = true
 end
 
@@ -152,44 +186,70 @@ end
 
 local TAU_RATE = 120 -- seconds, EMA for the "now" rate
 
+-- Turn a report's running totals into minute buckets and a smoothed rate.
+-- rec has counters (last seen), hist, hmin, rate, gen, lastSeen. onOut(key) runs
+-- for every output key that moved.
+local function ingest(rec, counters, gen, now, label, onOut)
+  local dt = rec.lastSeen and rec.lastSeen > 0 and (now - rec.lastSeen) / 1000 or nil
+  rec.lastSeen = now
+  R.roll(rec, minuteOf(now))
+  local rebase = (gen ~= rec.gen)
+  if rebase and rec.gen and label then H.event("info", label, "counters reset (new series)") end
+  rec.gen = gen
+
+  local alpha = dt and (1 - math.exp(-dt / TAU_RATE)) or 1
+  for key, v in pairs(type(counters) == "table" and counters or {}) do
+    if type(v) == "number" and type(key) == "string" then
+      local c = rec.counters[key]
+      local d = 0
+      if not rebase then
+        -- a key this series did not have before started from 0
+        d = v - (c or 0)
+        if d < 0 then d = 0 end -- went backwards (lost save on the agent): rebase silently
+      end
+      rec.counters[key] = v
+      local sr = series(rec, key)
+      if d > 0 then
+        sr[HIST_LEN] = (sr[HIST_LEN] or 0) + d
+        if onOut and isOutput(key) then onOut(key) end
+      end
+      if dt and dt > 0 then
+        local inst = d / dt * 60
+        rec.rate[key] = (rec.rate[key] or inst) + alpha * (inst - (rec.rate[key] or inst))
+      end
+    end
+  end
+end
+
+-- The record for counters `label` credits to group `path`.
+function R.gsrc(path, label)
+  H.gsrc[path] = H.gsrc[path] or {}
+  local r = H.gsrc[path][label]
+  if not r then
+    r = { counters = {}, hist = {}, hmin = minuteOf(util.now()), rate = {}, gauges = {}, lastSeen = 0 }
+    H.gsrc[path][label] = r
+    H.dirty = true
+  end
+  return r
+end
+
 function R.report(m, b, now)
-  local dt = m.lastSeen and m.lastSeen > 0 and (now - m.lastSeen) / 1000 or nil
-  m.lastSeen = now
   m.state = b.state
   m.flags = type(b.flags) == "table" and b.flags or {}
   m.gauges = type(b.gauges) == "table" and b.gauges or {}
   m.agentDesired, m.actual = b.desired, b.actual
   m.up = b.up
-
-  local nowMin = minuteOf(now)
-  R.roll(m, nowMin)
-  local rebase = (b.gen ~= m.gen)
-  if rebase and m.gen then H.event("info", m.label, "counters reset (new series)") end
-  m.gen = b.gen
-
-  local alpha = dt and (1 - math.exp(-dt / TAU_RATE)) or 1
-  for key, v in pairs(type(b.counters) == "table" and b.counters or {}) do
-    if type(v) == "number" then
-      local c = m.counters[key]
-      local d = 0
-      if c and not rebase then
-        d = v - c
-        if d < 0 then d = 0 end -- went backwards (lost save on the agent): rebase silently
-      end
-      m.counters[key] = v
-      if d > 0 then
-        local s = series(m, key)
-        s[HIST_LEN] = (s[HIST_LEN] or 0) + d
-        if isOutput(key) then
-          m.lastOut = now
-          if not m.produces[key] then m.produces[key] = true; H.dirty = true end
-        end
-      else
-        series(m, key)
-      end
-      if dt and dt > 0 then
-        local inst = d / dt * 60
-        m.rate[key] = (m.rate[key] or inst) + alpha * (inst - (m.rate[key] or inst))
+  ingest(m, b.counters, b.gen, now, m.label, function(key)
+    m.lastOut = now
+    if not m.produces[key] then m.produces[key] = true; H.dirty = true end
+  end)
+  if type(b.gc) == "table" then
+    for path, cs in pairs(b.gc) do
+      if type(path) == "string" and path ~= "" and type(cs) == "table" then
+        local r = R.gsrc(path, m.label)
+        ingest(r, cs, b.gen, now, nil, nil)
+        local gg = type(b.gg) == "table" and b.gg[path]
+        r.gauges = type(gg) == "table" and gg or {}
       end
     end
   end
@@ -198,6 +258,17 @@ end
 -- Called once a minute: long-term "usual" output rate for low-rate detection.
 function R.minuteTick(now)
   local nowMin = minuteOf(now)
+  for path, srcs in pairs(H.gsrc) do
+    for label, r in pairs(srcs) do
+      R.roll(r, nowMin)
+      -- a computer that stopped crediting this group (profile changed, forgotten):
+      -- drop it once its hour of history has run out
+      local any = false
+      for k in pairs(r.hist) do if R.hourTotal(r, k) > 0 then any = true; break end end
+      if not any and now - (r.lastSeen or 0) > 3600000 then srcs[label] = nil; H.dirty = true end
+    end
+    if not next(srcs) then H.gsrc[path] = nil end
+  end
   for _, m in pairs(H.modules) do
     R.roll(m, nowMin)
     local p = R.primary(m)
@@ -207,6 +278,112 @@ function R.minuteTick(now)
       m.usual = m.usual and (m.usual + (r10 - m.usual) / 360) or r10
     end
   end
+end
+
+---------------------------------------------------------------- group tree
+
+-- Every group path that has a factory or group counters under it, with totals.
+-- For each counter key a group's figure is either what is measured for the group
+-- itself (sensors with group = path), or else the sum of everything below it.
+-- Returns path -> node { path, parent, depth, mods = {labels}, kids = {paths},
+--   n, run, idle, off, bad, warn, rate = {key = per min}, hour = {key = n},
+--   own = {key = true}, gauges = {key = v}, prim }.
+function R.groupTree(now)
+  local nodes = {}
+  local function node(path)
+    local nd = nodes[path]
+    if nd then return nd end
+    local parent = path:match("^(.*)/[^/]+$") or (path ~= "" and "" or nil)
+    if parent == "" then parent = nil end
+    nd = { path = path, parent = parent, depth = select(2, path:gsub("/", "")), mods = {}, kids = {},
+      n = 0, run = 0, idle = 0, off = 0, bad = 0, warn = 0, rate = {}, hour = {}, own = {}, gauges = {} }
+    nodes[path] = nd
+    if parent then table.insert(node(parent).kids, path) end
+    return nd
+  end
+  for label, m in pairs(H.modules) do
+    if m.group and m.group ~= "" then table.insert(node(m.group).mods, label) end
+  end
+  for path in pairs(H.gsrc) do node(path) end
+
+  -- deepest first, so children are finished before their parent
+  local order = {}
+  for path in pairs(nodes) do order[#order + 1] = path end
+  table.sort(order, function(a, b)
+    if nodes[a].depth ~= nodes[b].depth then return nodes[a].depth > nodes[b].depth end
+    return a < b
+  end)
+  for _, path in ipairs(order) do
+    local nd = nodes[path]
+    local sumR, sumH = {}, {}
+    local function addR(k, v) if v and v > 0 then sumR[k] = (sumR[k] or 0) + v end end
+    local function addH(k, v) if v and v > 0 then sumH[k] = (sumH[k] or 0) + v end end
+    for _, label in ipairs(nd.mods) do
+      local m = H.modules[label]
+      local st = m.status or "offline"
+      nd.n = nd.n + 1
+      if st == "running" then nd.run = nd.run + 1
+      elseif st == "idle" then nd.idle = nd.idle + 1
+      elseif st == "off" then nd.off = nd.off + 1 end
+      local sev = R.severity(m)
+      if st == "offline" or st == "fault" or sev >= 2 then nd.bad = nd.bad + 1
+      elseif st == "stale" or sev == 1 then nd.warn = nd.warn + 1 end
+      for k in pairs(m.hist) do addH(k, R.hourTotal(m, k)) end
+      if st ~= "offline" then for k, v in pairs(m.rate) do addR(k, v) end end
+    end
+    for _, kp in ipairs(nd.kids) do
+      local kd = nodes[kp]
+      for _, f in ipairs({ "n", "run", "idle", "off", "bad", "warn" }) do nd[f] = nd[f] + kd[f] end
+      for k, v in pairs(kd.rate) do addR(k, v) end
+      for k, v in pairs(kd.hour) do addH(k, v) end
+    end
+    -- measured for the group itself: replaces the sum for that key
+    local ownR, ownH = {}, {}
+    for _, r in pairs(H.gsrc[path] or {}) do
+      local fresh = now - (r.lastSeen or 0) < 60000
+      for k in pairs(r.hist) do
+        nd.own[k] = true
+        ownH[k] = (ownH[k] or 0) + R.hourTotal(r, k)
+        if fresh then ownR[k] = (ownR[k] or 0) + (r.rate[k] or 0) end
+      end
+      if fresh then
+        for k, v in pairs(r.gauges or {}) do
+          if type(v) == "number" then nd.gauges[k] = (nd.gauges[k] or 0) + v end
+        end
+      end
+    end
+    for k in pairs(nd.own) do sumR[k], sumH[k] = ownR[k], ownH[k] end
+    nd.rate, nd.hour = sumR, sumH
+    table.sort(nd.mods)
+    table.sort(nd.kids)
+    -- main output: busiest output over the hour, else power
+    local best, bestV
+    for k, v in pairs(sumH) do
+      if isOutput(k) and (not bestV or v > bestV) then best, bestV = k, v end
+    end
+    if not best then for k in pairs(sumH) do if k:find("^fe:") then best = k; break end end end
+    nd.prim = best
+  end
+  return nodes
+end
+
+-- 60 minute buckets of `key` for a group, with the same own-or-sum rule.
+function R.groupSeries(nodes, path, key)
+  local out = {}
+  for i = 1, HIST_LEN do out[i] = 0 end
+  local function add(s) if s then for i = 1, HIST_LEN do out[i] = out[i] + (s[i] or 0) end end end
+  local function walk(p)
+    local nd = nodes[p]
+    if not nd then return end
+    if nd.own[key] then
+      for _, r in pairs(H.gsrc[p] or {}) do add(r.hist[key]) end
+      return
+    end
+    for _, label in ipairs(nd.mods) do add(H.modules[label].hist[key]) end
+    for _, kp in ipairs(nd.kids) do walk(kp) end
+  end
+  walk(path)
+  return out
 end
 
 ---------------------------------------------------------------- liveness and alerts

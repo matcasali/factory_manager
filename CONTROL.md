@@ -110,8 +110,13 @@ top consumers), STOCK (each stock rule with a fill bar and MAKE / HOLD), EVENTS 
 lines wrap. When a list is longer than the screen, its bottom row turns into `< PREV  1/3  NEXT >`:
 tap the left or right half.
 
-**Group rows** (e.g. `METALS  3/4 running  [ ON ]`): one per label group. Labels
-`metals/iron_smelter` and `metals/gold_line` both fall under `METALS`.
+**Group rows** (e.g. `[-] MOB  3/4 run  xp (mB) 1.2k/m  400 FE/t  [ ON ]`): one per label group.
+Labels `metals/iron_smelter` and `metals/gold_line` both fall under `METALS`. Groups nest: with
+`mob/blaze` and `mob/dreadful/fire`, `DREADFUL` is drawn inside `MOB`, indented, below MOB's own
+factories. A group row shows totals for everything below it: how many are running, faults and
+warnings, then figures measured for the group itself (blue), the main output and power use. Groups
+with nothing to show are just their name and count. See "Group figures" in [PROFILES.md](PROFILES.md)
+for how to measure something for a whole group.
 
 **Tiles** (one per factory, 4 rows each):
 - Row 1: status dot, name, and the reason the factory is not running (see below).
@@ -136,13 +141,22 @@ A healthy tile is dim on purpose: anything bright red or amber needs a look.
 | Tap | Does |
 |---|---|
 | A tile | Opens that factory's detail page |
-| A group row (anywhere on it) | Switches the whole group off or on |
+| A group row's name | Opens the group page |
+| `[-]` / `[+]` at the start of a group row | Folds / unfolds the group (only its row stays) |
+| The `ON` / `OFF` chip at the end of a group row | Switches the whole group off or on |
 | A tab | Shows that page. Returns to FACTORIES after 90 s without a tap |
 | Bottom row `< PREV  n/m  NEXT >` | Left half: previous page of that list; right half: next |
 | The page number (header, right) | Next page |
 | Detail page: **TURN ON / TURN OFF** | Switches that one factory |
 | Detail page: **REBOOT** | Reboots the factory's computer (useful after you rewire it) |
-| Detail page: **< BACK** or anywhere in the header | Back to the overview |
+| Detail page: **< BACK** or anywhere in the header | Back to the overview (or the group page you came from) |
+| Group page: **TURN ON / TURN OFF** | Switches the group (factories you switched off one by one stay off) |
+| Group page: **ALL ON** | Switches the group on and clears the individual OFF switches below it |
+| Group page: a member row | Opens that subgroup or factory |
+
+The group page shows the group's counts, a last-hour graph of its main output, TOTALS (every
+counter as the current rate and last-hour total; blue rows are measured for the group itself),
+the group's own gauges, and MEMBERS (subgroups first, then factories).
 
 The detail page shows:
 - `want ON/OFF (reason)` next to `actual ON/OFF`. They turn red when they disagree.

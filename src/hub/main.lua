@@ -155,10 +155,27 @@ function H.buildState()
   for k, r in pairs(H.rules) do rules[k] = { low = r.low, high = r.high, amt = r.amt, need = r.need } end
   local ev = {}
   for i = math.max(1, #H.events - 19), #H.events do ev[#ev + 1] = H.events[i] end
+  local groups = {}
+  for path, nd in pairs(R.groupTree(now)) do
+    local own = {}
+    for k in pairs(nd.own) do own[#own + 1] = k end
+    table.sort(own)
+    local rate = {}
+    for k, v in pairs(nd.rate) do if v > 0.01 then rate[k] = v end end
+    groups[path] = {
+      n = nd.n, run = nd.run, idle = nd.idle, off = nd.off, bad = nd.bad, warn = nd.warn,
+      r = topKeys(rate, 8), h = topKeys(nd.hour, 8), own = own, ga = nd.gauges, prim = nd.prim,
+      fe = nd.rate["fe:in"], kids = nd.kids, mods = nd.mods,
+    }
+    -- keep what is measured for the group itself even if it is not in the top 8
+    for _, k in ipairs(own) do
+      groups[path].r[k], groups[path].h[k] = rate[k], nd.hour[k]
+    end
+  end
   return {
     t = now, hub = os.getComputerID(), modules = mods, switches = H.switches, power = H.power,
     shed = { level = H.shed.level, cutoff = H.shed.cutoff }, me = H.me, rules = rules, top = H.top,
-    events = ev, online = online, total = util.count(H.modules),
+    events = ev, online = online, total = util.count(H.modules), groups = groups,
   }
 end
 
@@ -168,18 +185,24 @@ function H.buildHist()
     local p = R.primary(m)
     out[label] = p and m.hist[p] or nil
   end
-  return { series = out }
+  local nodes, gout = R.groupTree(util.now()), {}
+  for path, nd in pairs(nodes) do
+    if nd.prim then gout[path] = R.groupSeries(nodes, path, nd.prim) end
+  end
+  return { series = out, groups = gout }
 end
 
 local function computeTop()
   local tot = {}
-  for _, m in pairs(H.modules) do
-    for k in pairs(m.hist) do
+  local function add(rec)
+    for k in pairs(rec.hist) do
       if k:find("^item:") or k:find("^fluid:") or k:find("^chem:") then
-        tot[k] = (tot[k] or 0) + R.hourTotal(m, k)
+        tot[k] = (tot[k] or 0) + R.hourTotal(rec, k)
       end
     end
   end
+  for _, m in pairs(H.modules) do add(m) end
+  for _, srcs in pairs(H.gsrc) do for _, r in pairs(srcs) do add(r) end end
   for k, v in pairs(tot) do if v <= 0 then tot[k] = nil end end
   H.top = topKeys(tot, 6)
 end
@@ -350,10 +373,10 @@ end
 local loops = { netLoop, jobLoop, tickLoop, shellLoop, scrollLoop }
 
 local function localClient(kind)
-  local c = { model = nil, hist = {}, connected = true, hub = os.getComputerID(), kind = kind }
+  local c = { model = nil, hist = {}, ghist = {}, connected = true, hub = os.getComputerID(), kind = kind }
   function c.push(state, hist)
     c.model = state
-    if hist then c.hist = hist.series end
+    if hist then c.hist, c.ghist = hist.series, hist.groups or {} end
     os.queueEvent("fm_model")
   end
   function c.command(line, user)

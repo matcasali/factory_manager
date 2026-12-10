@@ -4,6 +4,8 @@
 --   modules <group> on all                   also clear individual "off" switches below it
 --   modules <target> priority <n>            load-shedding priority (lower = shed first)
 --   modules <label> forget                   drop from the registry
+--   groups                                   group tree with totals
+--   groups <path>                            one group's totals (* = measured for the group)
 --   rules | rules add <item> <low> <high> | rules del <item>
 --   power | alerts | events | update | rollback | reboot <target> | floppy | secret
 local util = require("lib.util")
@@ -165,6 +167,47 @@ local function cmdAlerts()
   return out
 end
 
+local function groupSummary(nd)
+  local parts = { ("%d/%d run"):format(nd.run, nd.n) }
+  if nd.bad > 0 then parts[#parts + 1] = nd.bad .. " fault" end
+  if nd.warn > 0 then parts[#parts + 1] = nd.warn .. " warn" end
+  if nd.rate["fe:in"] then parts[#parts + 1] = util.fmtRate("fe:in", nd.rate["fe:in"]) end
+  if nd.prim and not nd.prim:find("^fe:") then
+    parts[#parts + 1] = util.fmtRate(nd.prim, nd.rate[nd.prim]) .. " " .. util.shortKey(nd.prim)
+  end
+  return table.concat(parts, "  ")
+end
+
+local function cmdGroups(args)
+  local nodes = R.groupTree(util.now())
+  local out = {}
+  if args[1] then
+    local nd = nodes[args[1]]
+    if not nd then return { "no group '" .. args[1] .. "'" } end
+    out[1] = nd.path .. "  " .. groupSummary(nd)
+    for _, k in ipairs(util.sortedKeys(nd.hour, function(a, b) return nd.hour[a] > nd.hour[b] end)) do
+      out[#out + 1] = ("  %s%s  %s  (hour %s)"):format(nd.own[k] and "* " or "", util.shortKey(k),
+        util.fmtRate(k, nd.rate[k]), util.fmt(nd.hour[k]))
+    end
+    for _, k in ipairs(util.sortedKeys(nd.gauges)) do
+      out[#out + 1] = ("  * %s = %s"):format(k, util.fmt(nd.gauges[k], 2))
+    end
+    for _, kp in ipairs(nd.kids) do out[#out + 1] = "  group " .. kp end
+    for _, l in ipairs(nd.mods) do out[#out + 1] = "  " .. l .. "  " .. (H.modules[l].status or "?") end
+    return out
+  end
+  local function walk(path)
+    local nd = nodes[path]
+    out[#out + 1] = ("  "):rep(nd.depth) .. path:match("[^/]+$") .. "  " .. groupSummary(nd)
+    for _, kp in ipairs(nd.kids) do walk(kp) end
+  end
+  for _, path in ipairs(util.sortedKeys(nodes)) do
+    if not nodes[path].parent then walk(path) end
+  end
+  if #out == 0 then out[1] = "no groups (label computers like mob/blaze to make one)" end
+  return out
+end
+
 local function cmdEvents()
   local out = {}
   for i = math.max(1, #H.events - 15), #H.events do
@@ -177,6 +220,7 @@ end
 local HELP = {
   "modules [<target> on|off|toggle|status|priority <n>|forget|reboot]",
   "  target: master | group (metals) | label (metals/smelter) | name",
+  "groups [<path>] (tree with totals; * = measured for the group)",
   "rules [list | add <item> <low> <high> | del <item>]",
   "power | alerts | events",
   "update (pull code from GitHub) | rollback | reboot <target>",
@@ -192,6 +236,7 @@ function CMD.exec(lineStr, src)
   local ok, res = pcall(function()
     if cmd == "modules" or cmd == "m" then return cmdModules(args, src)
     elseif cmd == "rules" then return cmdRules(args, src)
+    elseif cmd == "groups" or cmd == "g" then return cmdGroups(args)
     elseif cmd == "power" then return cmdPower()
     elseif cmd == "alerts" then return cmdAlerts()
     elseif cmd == "events" then return cmdEvents()

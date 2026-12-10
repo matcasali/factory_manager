@@ -36,6 +36,13 @@ Mekanism machine with redstone control, else the computer's free sides. A signal
 
 ## Sensors
 
+Every sensor also takes:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `driver` | required | Driver name |
+| `group` | none | Group path (e.g. `"mob/dreadful"`): counters and gauges go to that group instead of this factory. Flags stay here. A group's figure for a key is its own measurement if it has one, else the sum below it |
+
 ### `me_import`
 Empties a buffer into ME through an ME Bridge and counts what moved.
 
@@ -172,6 +179,8 @@ switch = false                                                             -- mo
 | `log`, `warn`, `debug` | Logging |
 | `label`, `profile` | This computer's label and merged profile |
 
+`report.groups`: group path -> `{ counters, gauges }` for sensors with `group = ...`.
+
 ## Keys and flags
 
 Counter key prefixes: `item:`, `fluid:`, `chem:` (outputs: used by stock rules and health checks),
@@ -184,3 +193,15 @@ Gauges with meaning to the hub: `energy`, `energy_max` (energy bar; stored power
 |---|---|
 | `missing:<name>`, `error:<name>`, `driver:<name>`, `switch_mismatch`, `still_running` | fault |
 | `output_full`, `no_input`, `no_power`, `export_blocked`, `me_offline`, `me_error`, `cannot_switch`, `transfer_blocked`, any other | warning |
+
+## Groups
+
+Label `a/b/c`: factory `c` in group `a/b`, inside group `a`. Any depth.
+
+| Where | Shows |
+|---|---|
+| `groups` (hub prompt, chat, pocket) | The tree with running count, faults, power, main output |
+| `groups <path>` | Every counter of the group (`*` = measured for the group), its gauges and members |
+| `modules <path> on/off/on all` | Switches every factory below the path |
+| Dashboard group row | `[-]` fold, name (opens the group page), totals, `ON`/`OFF` chip |
+| Dashboard / pocket group page | Counts, graph, TOTALS (blue = measured for the group), gauges, MEMBERS |

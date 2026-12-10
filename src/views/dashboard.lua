@@ -1,9 +1,11 @@
 -- Main monitor wall. The text scale is picked from the wall size (largest scale that
 -- still gives min_cols x min_rows), so an 8x6 wall runs at scale 1 (82x40).
--- Overview: header (online, power + trend + ETA, alerts, top outputs), tiles grouped
--- by label path. POWER / STOCK / EVENTS are a side panel on wide screens and big
+-- Overview: header (online, power + trend + ETA, alerts, top outputs), then the group
+-- tree: each group's header shows its totals, its factories' tiles and its subgroups
+-- indented below. POWER / STOCK / EVENTS are a side panel on wide screens and big
 -- tabs otherwise. Long text wraps; lists that don't fit get PREV / NEXT.
--- Tap a tile for its detail page; tap a group header to switch the group.
+-- Tap a tile for its detail page, a group header for the group page, [-]/[+] to fold
+-- a group, and the ON/OFF chip to switch it.
 -- Run standalone (`views/dashboard`) or embedded in the hub (settings.embed.dashboard).
 package.path = "/fm/code/?.lua;/fm/code/?/init.lua;" .. package.path
 local util = require("lib.util")
@@ -69,12 +71,71 @@ local function contextLine(m)
   return table.concat(parts, "  "), C.dim
 end
 
+-- Group path for people: "mob/dreadful" -> "MOB / DREADFUL"
+local function pathTitle(path) return (path:upper():gsub("/", " / ")) end
+local function lastPart(path) return path:match("[^/]+$") or path end
+
+-- The group tree from the hub (M.groups), or a flat one built from labels if missing.
+local function groupsOf(M)
+  if M.groups then return M.groups end
+  local G = {}
+  for label, m in pairs(M.modules or {}) do
+    local g = m.g or ""
+    if g ~= "" then
+      G[g] = G[g] or { n = 0, run = 0, bad = 0, warn = 0, mods = {}, kids = {}, r = {}, h = {}, own = {}, ga = {} }
+      table.insert(G[g].mods, label)
+      G[g].n = G[g].n + 1
+      if m.st == "running" then G[g].run = G[g].run + 1 end
+    end
+  end
+  for _, g in pairs(G) do table.sort(g.mods) end
+  return G
+end
+
+local function isOwn(g, k)
+  for _, o in ipairs(g.own or {}) do if o == k then return true end end
+  return false
+end
+
+-- Short figures for a group header / row: what is measured for the group first, then
+-- the main output, then power. Returns a list of { text, colour }.
+local function groupFigures(g)
+  local out, seen = {}, {}
+  for _, k in ipairs(g.own or {}) do
+    if not k:find("^fe:") and g.r and g.r[k] then
+      out[#out + 1] = { util.shortKey(k) .. " " .. util.fmtRate(k, g.r[k]), C.info }
+      seen[k] = true
+    end
+  end
+  local p = g.prim
+  if p and not seen[p] and not p:find("^fe:") then
+    out[#out + 1] = { util.shortKey(p) .. " " .. util.fmtRate(p, (g.r or {})[p] or 0), C.text }
+  end
+  if g.fe and g.fe > 0 then
+    out[#out + 1] = { util.fmtRate("fe:in", g.fe), isOwn(g, "fe:in") and C.info or C.dim }
+  end
+  return out
+end
+
 ---------------------------------------------------------------- state
 
 local S = {
   page = 1, side = 1, tab = "FACTORIES", detail = nil, detailAt = 0, lastTouch = 0, toast = nil,
+  gdetail = nil, gstack = {}, collapsed = {},
   pages = {}, scroll = {}, client = nil, cfg = nil, mon = nil, monName = nil, cv = nil, busy = false,
 }
+
+local function openGroup(path, push)
+  if push and S.gdetail then S.gstack[#S.gstack + 1] = S.gdetail
+  elseif not push then S.gstack = {} end
+  S.gdetail, S.detail, S.detailAt = path, nil, util.now()
+  S.scroll.gl, S.scroll.gr = 1, 1
+end
+
+local function openModule(label)
+  S.detail, S.detailAt = label, util.now()
+  S.scroll.dl, S.scroll.dr = 1, 1
+end
 
 local function command(line)
   if S.busy then return end
@@ -92,6 +153,7 @@ end
 --   { "t", x, text, fg }   text at column x
 --   { "r", x2, text, fg }  right-aligned, ending at column x2 (negative = from the right edge)
 --   { "bar", x, w, frac, fg }
+--   { "tap", fn }          the whole row is a touch target
 
 local Doc = {}
 Doc.__index = Doc
@@ -137,6 +199,8 @@ local function drawDoc(cv, x0, y0, w, h, d, key)
         cv:writeR(x0 + x2 - 1, y, op[3], op[4])
       elseif op[1] == "bar" then
         cv:bar(x0 + op[2] - 1, y, op[3], op[4], op[5], C.tile)
+      elseif op[1] == "tap" then
+        cv:area(x0, y, w, 1, op[2])
       end
     end
   end
@@ -167,7 +231,7 @@ local function drawHeader(cv, M, w)
   end
 
   local right = os.date("%H:%M")
-  if #S.pages > 1 and not S.detail and S.tab == "FACTORIES" then right = ("page %d/%d  "):format(S.page, #S.pages) .. right end
+  if #S.pages > 1 and not S.detail and not S.gdetail and S.tab == "FACTORIES" then right = ("page %d/%d  "):format(S.page, #S.pages) .. right end
   cv:writeR(w - 1, 1, right, C.dim, C.head)
   if #S.pages > 1 then cv:area(w - #right - 1, 1, #right + 1, 1, function() S.page = S.page % #S.pages + 1 end) end
   local limit1 = w - #right - 3
@@ -238,61 +302,109 @@ end
 
 ---------------------------------------------------------------- overview
 
+-- Pages of items: group headers (indented by depth) and tiles. Ungrouped factories
+-- come first, then each top-level group with its factories and then its subgroups.
 local function layout(M, areaW, areaH)
   local cfg = S.cfg
-  local cols = math.max(1, math.floor((areaW + 1) / (cfg.tile_w + 1)))
-  local tileW = math.floor((areaW + 1) / cols) - 1
-  local groups = {}
-  for label, m in pairs(M.modules or {}) do
-    local g = m.g or ""
-    groups[g] = groups[g] or {}
-    table.insert(groups[g], label)
-  end
+  local G = groupsOf(M)
   local pages, y = { {} }, 1
   local function newPage() pages[#pages + 1] = {}; y = 1 end
   local function put(item) table.insert(pages[#pages], item) end
-  for _, g in ipairs(util.sortedKeys(groups)) do
-    local labels = groups[g]
-    table.sort(labels, function(a, b) return M.modules[a].n < M.modules[b].n end)
-    if y + 4 > areaH and y > 1 then newPage() end
-    put({ kind = "group", path = g, y = y, labels = labels })
-    y = y + 1
+
+  local function tiles(path, labels, indent)
+    local w = areaW - indent
+    local cols = math.max(1, math.floor((w + 1) / (cfg.tile_w + 1)))
+    local tileW = math.floor((w + 1) / cols) - 1
     local col = 0
     for _, label in ipairs(labels) do
       if col == 0 and y + 3 > areaH then
         newPage()
-        put({ kind = "group", path = g, y = y, labels = labels, cont = true })
+        put({ kind = "group", path = path, y = y, indent = indent, cont = true })
         y = y + 1
       end
-      put({ kind = "tile", label = label, x = col * (tileW + 1) + 1, y = y, w = tileW })
+      put({ kind = "tile", label = label, x = indent + col * (tileW + 1) + 1, y = y, w = tileW })
       col = col + 1
       if col == cols then col = 0; y = y + 5 end
     end
     if col ~= 0 then y = y + 5 end
+  end
+
+  local function walk(path)
+    local g = G[path]
+    if not g then return end
+    local depth = select(2, path:gsub("/", ""))
+    local indent = math.min(depth, 4) * 2
+    local folded = S.collapsed[path]
+    local need = (folded or (#(g.mods or {}) == 0)) and 1 or 5
+    if y + need - 1 > areaH and y > 1 then newPage() end
+    put({ kind = "group", path = path, y = y, indent = indent })
+    y = y + 1
+    if folded then return end
+    local labels = {}
+    for _, l in ipairs(g.mods or {}) do if M.modules[l] then labels[#labels + 1] = l end end
+    table.sort(labels, function(a, b2) return M.modules[a].n < M.modules[b2].n end)
+    tiles(path, labels, indent)
+    for _, kp in ipairs(g.kids or {}) do walk(kp) end
+  end
+
+  local loose = {}
+  for label, m in pairs(M.modules or {}) do if (m.g or "") == "" then loose[#loose + 1] = label end end
+  if #loose > 0 then
+    table.sort(loose)
+    put({ kind = "group", path = "", y = y, indent = 0, labels = loose })
+    y = y + 1
+    tiles("", loose, 0)
+  end
+  for _, path in ipairs(util.sortedKeys(G)) do
+    if not path:find("/") then walk(path) end
   end
   return pages
 end
 
 local function drawGroupHeader(cv, x0, y, w, item, M)
   local path = item.path
+  local x, wd = x0 + item.indent, w - item.indent
+  cv:fill(x, y, wd, 1, C.head)
+  if path == "" then
+    local run = 0
+    for _, l in ipairs(item.labels or {}) do if M.modules[l] and M.modules[l].st == "running" then run = run + 1 end end
+    cv:write(x + 1, y, "(ungrouped)", C.accent, C.head)
+    cv:write(x + 13, y, ("%d/%d running"):format(run, #(item.labels or {})), C.dim, C.head)
+    return
+  end
+  local g = groupsOf(M)[path] or {}
   local on = groupOn(M, path)
-  local run, tot = 0, 0
-  for _, l in ipairs(item.labels) do
-    tot = tot + 1
-    if M.modules[l].st == "running" then run = run + 1 end
+  local folded = S.collapsed[path]
+
+  -- fold toggle
+  cv:write(x, y, folded and "[+]" or "[-]", C.dim, C.head)
+  cv:area(x, y, 3, 1, function() S.collapsed[path] = not folded or nil end)
+
+  -- ON/OFF chip on the right
+  local chip = on and "  ON  " or "  OFF  "
+  local chipX = x + wd - #chip
+  cv:write(chipX, y, chip, C.bg, on and C.ok or C.held)
+
+  -- the rest opens the group page
+  local limit = chipX - 2
+  local cx = x + 4
+  local function put(s, fg)
+    if cx + #s - 1 > limit then return false end
+    cv:write(cx, y, s, fg, C.head)
+    cx = cx + #s + 2
+    return true
   end
-  local name = path == "" and "(ungrouped)" or path:upper()
+  local name = (item.cont or item.indent == 0) and pathTitle(path) or lastPart(path):upper()
   if item.cont then name = name .. " (cont.)" end
-  cv:fill(x0, y, w, 1, C.head)
-  cv:write(x0 + 1, y, name, on and C.accent or C.held, C.head)
-  cv:write(x0 + #name + 3, y, ("%d/%d running"):format(run, tot), C.dim, C.head)
-  if path ~= "" then
-    local label = on and "  ON  " or "  OFF  "
-    cv:write(x0 + w - #label, y, label, C.bg, on and C.ok or C.held)
-    cv:area(x0, y, w, 1, function()
-      command(("modules %s %s"):format(path, on and "off" or "on"))
-    end)
-  end
+  put(util.trunc(name, math.max(4, limit - cx + 1)), on and C.accent or C.held)
+  put(("%d/%d run"):format(g.run or 0, g.n or 0), C.dim)
+  if (g.bad or 0) > 0 then put(g.bad .. " FAULT", C.fault) end
+  if (g.warn or 0) > 0 then put(g.warn .. " WARN", C.warn) end
+  for _, f in ipairs(groupFigures(g)) do if not put(f[1], f[2]) then break end end
+  cv:area(x + 3, y, chipX - x - 3, 1, function() openGroup(path, false) end)
+  cv:area(chipX, y, #chip, 1, function()
+    command(("modules %s %s"):format(path, on and "off" or "on"))
+  end)
 end
 
 local function drawTile(cv, x, y, w, label, m, series)
@@ -305,7 +417,7 @@ local function drawTile(cv, x, y, w, label, m, series)
   cv:spark(x + 1, y + 1, w - 2, 2, series or {}, sparkColour(m), tbg)
   local txt, col = contextLine(m)
   cv:write(x + 1, y + 3, util.trunc(txt, w - 2), col, tbg)
-  cv:area(x, y, w, 4, function() S.detail, S.detailAt = label, util.now(); S.scroll.dl, S.scroll.dr = 1, 1 end)
+  cv:area(x, y, w, 4, function() openModule(label) end)
 end
 
 local function drawOverview(cv, M, x0, y0, areaW, areaH)
@@ -358,6 +470,27 @@ local function pageDoc(M, page, w)
     for _, c in ipairs(cons) do
       local v = util.fmt(c[2]) .. " FE/t"
       d:row({ { "t", 1, util.trunc(c[1], w - #v - 2), C.text }, { "r", -1, v, C.dim } })
+    end
+    -- per group, as a tree; blue = measured for the whole group
+    local G = groupsOf(M)
+    local rows = {}
+    local function walk(path, depth)
+      local g = G[path]
+      if not g then return end
+      if g.fe and g.fe > 0 then rows[#rows + 1] = { path, depth, g } end
+      for _, kp in ipairs(g.kids or {}) do walk(kp, depth + 1) end
+    end
+    for _, path in ipairs(util.sortedKeys(G)) do if not path:find("/") then walk(path, 0) end end
+    if #rows > 0 then
+      d:blank()
+      d:title("By group")
+      for _, r in ipairs(rows) do
+        local v = util.fmtRate("fe:in", r[3].fe)
+        local ind = 1 + math.min(r[2], 4) * 2
+        d:row({ { "t", ind, util.trunc(lastPart(r[1]), w - #v - ind - 1), C.text },
+          { "r", -1, v, isOwn(r[3], "fe:in") and C.info or C.dim },
+          { "tap", function() openGroup(r[1], false) end } })
+      end
     end
 
   elseif page == "STOCK" then
@@ -513,6 +646,114 @@ local function drawDetail(cv, M, w, h)
   end
 end
 
+---------------------------------------------------------------- group page
+
+local function totalsDoc(g, w)
+  local d = doc(w)
+  local nameW = math.max(8, w - 22)
+  d:row({ { "t", 1, "TOTALS", C.dim }, { "r", nameW + 10, "now", C.dim }, { "r", -1, "last hour", C.dim } })
+  local keys = {}
+  for k in pairs(g.h or {}) do keys[k] = true end
+  for k in pairs(g.r or {}) do keys[k] = true end
+  if not next(keys) then d:text("nothing counted yet", C.dim) end
+  local anyOwn = false
+  for _, k in ipairs(util.sortedKeys(keys)) do
+    local own = isOwn(g, k)
+    anyOwn = anyOwn or own
+    d:row({ { "t", 1, util.trunc(util.shortKey(k), nameW - 1), own and C.info or C.text },
+      { "r", nameW + 10, util.fmtRate(k, (g.r or {})[k]), own and C.info or C.text },
+      { "r", -1, util.fmt((g.h or {})[k] or 0), C.dim } })
+  end
+  if anyOwn then d:text("blue: measured for the whole group", C.dim) end
+  if next(g.ga or {}) then
+    d:blank()
+    d:title("GAUGES")
+    for _, k in ipairs(util.sortedKeys(g.ga)) do
+      d:row({ { "t", 1, util.trunc(k, w - 12), C.dim }, { "r", -1, util.fmt(g.ga[k], 2), C.info } })
+    end
+  end
+  return d
+end
+
+local function membersDoc(M, g, w, d)
+  d = d or doc(w)
+  local G = groupsOf(M)
+  d:title("MEMBERS")
+  for _, kp in ipairs(g.kids or {}) do
+    local k = G[kp] or {}
+    local col = (k.bad or 0) > 0 and C.fault or (k.warn or 0) > 0 and C.warn or C.accent
+    local v = ("%d/%d run"):format(k.run or 0, k.n or 0)
+    d:row({ { "t", 1, "\16", col }, { "t", 3, util.trunc(lastPart(kp):upper(), w - #v - 4), col },
+      { "r", -1, v, C.dim }, { "tap", function() openGroup(kp, true) end } })
+  end
+  for _, label in ipairs(g.mods or {}) do
+    local m = M.modules[label]
+    if m then
+      local glyph, gcol = UI.style(m)
+      local v = m.st == "running" and (m.prim and m.r and m.r[m.prim] and util.fmtRate(m.prim, m.r[m.prim]) or "running")
+        or rightTag(m)
+      d:row({ { "t", 1, glyph, gcol }, { "t", 3, util.trunc(m.n, w - #v - 4), C.text }, { "r", -1, v, C.dim },
+        { "tap", function() openModule(label) end } })
+    end
+  end
+  if #(g.kids or {}) == 0 and #(g.mods or {}) == 0 then d:text("empty", C.dim) end
+  return d
+end
+
+local function drawGroupDetail(cv, M, w, h)
+  local path = S.gdetail
+  local g = groupsOf(M)[path]
+  local function back() S.gdetail = table.remove(S.gstack) end
+  cv:fill(1, 1, w, 3, C.head)
+  cv:area(1, 1, w, 3, back)
+  local bx = 2 + cv:button(2, 1, "< BACK", C.bg, C.accent, back, 3) + 2
+  cv:write(bx, 1, util.trunc(pathTitle(path), w - bx), C.text, C.head)
+  if not g then cv:write(bx, 2, "(gone)", C.dim, C.head); return end
+  local on = groupOn(M, path)
+  local x = bx
+  local function put(y, s, fg)
+    if x + #s - 1 > w - 1 then return end
+    cv:write(x, y, s, fg, C.head)
+    x = x + #s + 2
+  end
+  put(2, on and "ON" or "OFF", on and C.okHi or C.held)
+  put(2, ("%d/%d running"):format(g.run or 0, g.n or 0), C.dim)
+  if (g.bad or 0) > 0 then put(2, g.bad .. " FAULT", C.fault) end
+  if (g.warn or 0) > 0 then put(2, g.warn .. " WARN", C.warn) end
+  if (g.off or 0) > 0 then put(2, g.off .. " off", C.off) end
+  x = bx
+  for _, f in ipairs(groupFigures(g)) do put(3, f[1], f[2]) end
+
+  local y = 5
+  local bw = math.max(10, math.min(16, math.floor((w - 6) / 3)))
+  x = 2
+  x = x + cv:button(x, y, "TURN ON", C.bg, C.ok, function() command("modules " .. path .. " on") end, 3, bw) + 2
+  x = x + cv:button(x, y, "TURN OFF", C.bg, C.off, function() command("modules " .. path .. " off") end, 3, bw) + 2
+  x = x + cv:button(x, y, "ALL ON", C.bg, C.dim, function() command("modules " .. path .. " on all") end, 3, bw) + 2
+  if S.toast and util.now() - S.toast.t < 6000 and x < w - 4 then
+    cv:write(x, y + 1, util.trunc(S.toast.text, w - x - 1), C.accent)
+  end
+
+  y = 9
+  local sparkH = h >= 36 and 4 or 2
+  cv:write(2, y, "LAST HOUR  " .. (g.prim and util.shortKey(g.prim) or "-"), C.dim)
+  cv:fill(2, y + 1, w - 2, sparkH, C.tile)
+  cv:spark(2, y + 1, w - 2, sparkH, (S.client.ghist or {})[path] or {}, C.ok, C.tile)
+  y = y + sparkH + 2
+
+  local areaH = h - y + 1
+  if w >= 100 then
+    local colW = math.floor((w - 4) / 2)
+    drawDoc(cv, 2, y, colW, areaH, totalsDoc(g, colW), "gl")
+    drawDoc(cv, 4 + colW, y, colW, areaH, membersDoc(M, g, colW), "gr")
+  else
+    local d = totalsDoc(g, w - 2)
+    d:blank()
+    membersDoc(M, g, w - 2, d)
+    drawDoc(cv, 2, y, w - 2, areaH, d, "gl")
+  end
+end
+
 ---------------------------------------------------------------- main
 
 local function redraw()
@@ -526,6 +767,8 @@ local function redraw()
   M.switches = M.switches or {}
   if S.detail then
     drawDetail(cv, M, w, h)
+  elseif S.gdetail then
+    drawGroupDetail(cv, M, w, h)
   else
     local wide = w >= S.cfg.side_min_w
     drawHeader(cv, M, w)
@@ -583,11 +826,13 @@ function V.run(client)
       if (S.scroll.side or 1) == 1 then S.side = S.side % #PAGES + 1 end
       sideTimer = os.startTimer(S.cfg.side_rotate)
       local idle = util.now() - S.lastTouch > S.cfg.detail_timeout * 1000
-      if S.detail and util.now() - S.detailAt > S.cfg.detail_timeout * 1000 then S.detail = nil end
+      if (S.detail or S.gdetail) and util.now() - S.detailAt > S.cfg.detail_timeout * 1000 then
+        S.detail, S.gdetail, S.gstack = nil, nil, {}
+      end
       if idle then S.tab = "FACTORIES"; S.scroll = {} end
       dirty = true
     elseif ev == "timer" and a == pageTimer then
-      if #S.pages > 1 and not S.detail and util.now() - S.lastTouch > 30000 then
+      if #S.pages > 1 and not S.detail and not S.gdetail and util.now() - S.lastTouch > 30000 then
         S.page = S.page % #S.pages + 1
         dirty = true
       end

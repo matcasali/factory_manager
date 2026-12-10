@@ -224,8 +224,9 @@ The chat box only accepts commands from, and only toasts, the players listed in 
 In chat: `$fm modules metals off`, `$fm power`, `$fm alerts`.
 
 Dashboard: tap a tile for its detail page (ON / OFF / REBOOT, outputs, gauges, alerts, rules), tap the
-header to go back, tap a group header to switch the whole group, tap the side panel title to rotate
-it. Healthy tiles are dim; problems are bright red or amber.
+header to go back, tap a group's name for its page (totals and members), its `ON`/`OFF` chip to switch
+the whole group and `[-]` to fold it, tap the side panel title to rotate it. Groups nest
+(`mob/dreadful/fire` sits in DREADFUL inside MOB). Healthy tiles are dim; problems are bright red or amber.
 
 ## 4. Commands
 
@@ -235,6 +236,8 @@ modules <target> on|off|toggle|status target = master | group (metals) | label |
 modules <group> on all                also clear individual "off" switches inside the group
 modules <target> priority <n>         load-shedding priority (lower is shed first; >= 100 never)
 modules <label> forget | reboot
+groups                                group tree with totals (groups nest: mob/dreadful/fire)
+groups <path>                         one group's counters (* = measured for the group) and members
 rules                                 list stock rules
 rules add minecraft:iron_ingot 50k 100k
 rules del minecraft:iron_ingot
