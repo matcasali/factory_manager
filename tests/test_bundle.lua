@@ -67,7 +67,8 @@ return {
   extends = "default",
   discover = false,
   switch = false,
-  sensors = { water = { driver = "tank_level", tank = "tank_0", capacity = 32000, role = "output" } },
+  sensors = { water = { driver = "tank_level", tank = "tank_0", capacity = 32000, role = "output" },
+              xp = { driver = "fluid_transfer", from = "xp_buf", to = "ender_0" } },
   collect = function(ctx, report)
     if (report.gauges.tank_fill or 0) > 0.5 then report.flags.half_full = true end
   end,
@@ -77,10 +78,22 @@ SIM.boot(hub) -- what `reboot` on the hub does after an in-game edit
 local tankAmount = 30000
 local function tank() return { types = { "fluid_storage" }, methods = {
   tanks = function() return { { name = "minecraft:water", amount = tankAmount } } end } } end
+-- XP buffer -> ender tank: pushFluid moves up to 1000 mB per call into a 16000 mB ender tank
+local XP = { buf = 9000, ender = 0, cap = 16000 }
+local function xpBuf() return { types = { "fluid_storage" }, methods = {
+  tanks = function() return XP.buf > 0 and { { name = "mob:xp", amount = XP.buf } } or {} end,
+  pushFluid = function(to, limit, name)
+    if to ~= "ender_0" then error("no such target " .. tostring(to)) end
+    local n = math.min(XP.buf, limit or 1000, XP.cap - XP.ender)
+    XP.buf, XP.ender = XP.buf - n, XP.ender + n
+    return n
+  end } } end
+local function ender() return { types = { "fluid_storage" }, methods = {
+  tanks = function() return { { name = "mob:xp", amount = XP.ender } } end } } end
 local ta = SIM.computer(6, "test/tank", { program = "disk/install.lua" })
 for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then ta.files[k] = v end end
 ta.args, ta.nextProgram = { "agent" }, "/startup.lua"
-ta.peripherals = { back = modem(), tank_0 = tank() }
+ta.peripherals = { back = modem(), tank_0 = tank(), xp_buf = xpBuf(), ender_0 = ender() }
 SIM.boot(ta)
 SIM.run(40)
 local tm = SIM.mod(hub, "hub.registry").get("test/tank")
@@ -94,6 +107,12 @@ SIM.run(15)
 fl = {}
 for _, f in ipairs(tm.flags or {}) do fl[f] = true end
 check(fl.output_full, "output_full above 95%")
+check(XP.buf == 0 and XP.ender == 9000 and (tm.counters["fluid:mob:xp"] or 0) == 9000, "fluid_transfer moved and counted all XP (" .. tostring(tm.counters["fluid:mob:xp"]) .. ")")
+XP.buf, XP.ender = 3000, 16000
+SIM.run(15)
+fl = {}
+for _, f in ipairs(tm.flags or {}) do fl[f] = true end
+check(fl.transfer_blocked and tm.counters["fluid:mob:xp"] == 9000, "transfer_blocked when the ender tank is full")
 
 local tr = SIM.computer(41, nil, { program = "/fm/code/agent/try.lua" })
 for k, v in pairs(hub.files) do if k:sub(1, 8) == "fm/code/" then tr.files[k] = v end end
@@ -104,6 +123,63 @@ SIM.run(10)
 local trOut = table.concat(tr.out, "\n")
 print("  " .. trOut:gsub("\n", "\n  "))
 check(trOut:find("gauge   tank_fill = 0.984") and trOut:find("flag    output_full"), "try tool runs a driver by hand")
+
+XP.buf, XP.ender = 2500, 0
+tr.args = { "fluid_transfer", "from=xp_buf", "to=ender_0", "limit=500" }
+tr.peripherals = { xp_buf = xpBuf(), ender_0 = ender() }
+tr.out = {}
+SIM.boot(tr)
+SIM.run(10)
+trOut = table.concat(tr.out, "\n")
+check(trOut:find("counter fluid:mob:xp = 1.50k", 1, true) and trOut:find("gauge   fluid_moved = 500"), "try tool runs fluid_transfer with a limit")
+
+print("== two farms sharing one barrel: whitelist and blacklist")
+hub.files["fm/code/profiles/mob/blaze.lua"] = [[
+return { extends = "default", discover = false, switch = false,
+  sensors = { loot = { driver = "me_import", from = "minecraft:barrel_9", bridge = "me_bridge_9", items = { "minecraft:blaze_*" } } } }
+]]
+hub.files["fm/code/profiles/mob/general.lua"] = [[
+return { extends = "default", discover = false, switch = false,
+  sensors = { loot = { driver = "me_import", from = "minecraft:barrel_9", bridge = "me_bridge_9", exclude = { "minecraft:blaze_*" } } } }
+]]
+SIM.boot(hub)
+local SHARED = { slots = {}, size = 27 }
+local function addLoot(name, n) for s = 1, SHARED.size do if not SHARED.slots[s] then SHARED.slots[s] = { name = name, count = n }; return end end end
+local sharedBarrel = { types = { "minecraft:barrel", "inventory" }, methods = {
+  list = function() local o = {}; for s, it in pairs(SHARED.slots) do o[s] = { name = it.name, count = it.count } end; return o end,
+  size = function() return SHARED.size end } }
+local ME2 = {}
+local sharedBridge = { types = { "me_bridge" }, methods = {
+  isOnline = function() return true end, getCraftingCPUs = function() return {} end, getCells = function() return {} end,
+  importItem = function(target, filter)
+    if target ~= "minecraft:barrel_9" then error("no target " .. tostring(target)) end
+    local moved = 0
+    for s, it in pairs(SHARED.slots) do if it.name == filter.name then moved = moved + it.count; SHARED.slots[s] = nil end end
+    ME2[filter.name] = (ME2[filter.name] or 0) + moved
+    return moved
+  end } }
+local farms = {}
+for i, lbl in ipairs({ "mob/blaze", "mob/general" }) do
+  local c = SIM.computer(6 + i * 10, lbl, { program = "disk/install.lua" })
+  for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then c.files[k] = v end end
+  c.args, c.nextProgram = { "agent" }, "/startup.lua"
+  c.peripherals = { back = modem(), ["minecraft:barrel_9"] = sharedBarrel, me_bridge_9 = sharedBridge }
+  farms[lbl] = c
+  SIM.boot(c)
+end
+SIM.run(40)
+addLoot("minecraft:blaze_rod", 10); addLoot("minecraft:bone", 20); addLoot("minecraft:rotten_flesh", 7); addLoot("minecraft:bone", 5)
+SIM.run(15)
+local Rg = SIM.mod(hub, "hub.registry")
+local bz, gn = Rg.get("mob/blaze"), Rg.get("mob/general")
+check(bz and gn, "both farm agents registered")
+check(bz.counters["item:minecraft:blaze_rod"] == 10 and not bz.counters["item:minecraft:bone"], "blaze farm counts only blaze items")
+check(gn.counters["item:minecraft:bone"] == 25 and gn.counters["item:minecraft:rotten_flesh"] == 7
+  and not gn.counters["item:minecraft:blaze_rod"], "general farm counts everything except blaze items")
+check(next(SHARED.slots) == nil and ME2["minecraft:blaze_rod"] == 10, "barrel emptied into ME")
+local bad = {}
+for _, m in ipairs({ bz, gn }) do for _, f in ipairs(m.flags or {}) do bad[#bad + 1] = m.label .. ":" .. f end end
+check(#bad == 0, "no false export_blocked from the other farm's items (" .. table.concat(bad, " ") .. ")")
 
 print("== update with a second bundle")
 local bundle2 = bundle:gsub("priority = 50,         %-%- load shedding", "priority = 51,         -- load shedding", 1)

@@ -230,6 +230,7 @@ local FLAG_TEXT = {
   no_power = "out of power", no_input = "input empty", me_offline = "ME bridge offline",
   me_error = "ME import errors", cannot_switch = "no switch configured, cannot turn off",
   switch_mismatch = "switch did not take the desired state", still_running = "still producing while switched off",
+  transfer_blocked = "destination tank is not accepting fluid",
 }
 
 local function wanted(m, now)

@@ -291,6 +291,24 @@ return {
 }
 ```
 
+**Two farms dropping into one barrel** (e.g. a blaze farm and a general mob farm): one computer
+per farm, both on the **same wired network** as the barrel and the ME Bridge. Each moves only its own
+items; the other's stay in the barrel for the other computer.
+```lua
+-- profiles/mob/blaze.lua
+return { extends = "default", discover = false, switch = false,
+  sensors = { loot = { driver = "me_import", from = "minecraft:barrel_0", items = { "minecraft:blaze_*" } } } }
+```
+```lua
+-- profiles/mob/general.lua
+return { extends = "default", discover = false, switch = false,
+  sensors = { loot = { driver = "me_import", from = "minecraft:barrel_0", exclude = { "minecraft:blaze_*" } } } }
+```
+`*` matches anything (`"minecraft:blaze_*"` = blaze rods and blaze powder; `"*:*_ingot"` = every
+ingot). Keep the two lists exact opposites, or an item ends up counted by neither (it then sits in the
+barrel until it fills) or by whichever computer reads first. Use an explicit `switch` on each (never
+`"auto"`, which would grab every relay on the shared network).
+
 **Same switch for a whole group**: `profiles/mob/_group.lua`
 ```lua
 return { switch = { driver = "redstone", relay = "auto", sides = { "top" } } }
@@ -526,11 +544,12 @@ shows how to test a driver against a mock block.
 
 | Driver | Kind | Reads / does | Main options |
 |---|---|---|---|
-| `me_import` | sensor | Empties an output buffer into ME through the factory's ME Bridge, counting every item (and fluid / chemical) moved | `from`, `items`, `bridge`, `fluid_from`, `fluids`, `chem_from`, `chemicals` |
+| `me_import` | sensor | Empties an output buffer into ME through the factory's ME Bridge, counting every item (and fluid / chemical) moved | `from`, `items`, `exclude` (both accept `*` wildcards), `bridge`, `fluid_from`, `fluids`, `chem_from`, `chemicals` |
 | `energy_detector` | sensor | FE flow through an Energy Detector, counted as `fe:in` | `detector`, `counter`, `active` |
 | `energy_storage` | sensor | Energy stored in a cell or machine; `no_power` when nearly empty | see file |
 | `inventory_buffer` | sensor | Fill level of a chest; `output_full` / `no_input`; optional counting | `target`, `role`, `count` |
 | `tank_level` | sensor | Fill level of a tank; `output_full` / `no_input` | `tank`, `fluid`, `capacity`, `role`, `low`, `high` |
+| `fluid_transfer` | sensor | Moves fluid from one tank to another (e.g. XP buffer to an ender tank) and counts it; `transfer_blocked` when nothing fits | `from`, `to`, `fluids`, `limit`, `counter` |
 | `redstone` | switch | Redstone from computer sides or a Redstone Relay | `relay`, `sides`, `signal_when`, `strength` |
 | `power_gate` | switch | Energy Detector limit set to 0 when off | `detector`, `on_limit` |
 | `mek_redstone_mode` | switch | Mekanism redstone mode (DISABLED = on, HIGH = off) | `machines`, `on_mode`, `off_mode` |
@@ -553,4 +572,5 @@ assumptions it makes.
 | `export_blocked` | warning | ME is not accepting output |
 | `me_offline` / `me_error` | warning | ME bridge offline / ME import errors |
 | `cannot_switch` | warning | no switch configured, cannot turn off |
+| `transfer_blocked` | warning | destination tank is not accepting fluid |
 | anything else | warning | the flag name itself |

@@ -6,8 +6,12 @@
 -- Config:
 --   from      = "minecraft:barrel_0"   item buffer (peripheral name on the wired network)
 --   bridge    = "auto" | name          ME Bridge (default: first one found)
---   items     = nil | { "minecraft:iron_ingot", "#c:ingots/gold", ... }
---               nil: list() the buffer and import every item name found in it
+--   items     = nil | { "minecraft:iron_ingot", "minecraft:blaze_*", ... }
+--               nil: list() the buffer and import every item name found in it.
+--               Exact ids are imported directly (no list() call). Entries with * are
+--               wildcards, matched against what list() finds.
+--   exclude   = nil | { "minecraft:blaze_rod", "minecraft:blaze_*", ... }
+--               leave these in the buffer (another agent sharing the buffer counts them)
 --   fluid_from = tank name, fluids = nil | { "minecraft:water" }   (optional)
 --   chem_from  = tank name, chemicals = { "mekanism:hydrogen" }     (optional, names required)
 --
@@ -39,6 +43,24 @@ function D.probe(name, ctx)
   end
 end
 
+-- "minecraft:blaze_*" -> "^minecraft:blaze_.*$" (only * is special)
+local function toPattern(s) return "^" .. s:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0"):gsub("%*", ".*") .. "$" end
+
+local function compile(list)
+  if not list then return nil end
+  local exact, pats = {}, {}
+  for _, s in ipairs(list) do
+    if s:find("*", 1, true) then pats[#pats + 1] = toPattern(s) else exact[s] = true end
+  end
+  return { list = list, exact = exact, pats = pats, wild = #pats > 0 }
+end
+
+local function matches(f, name)
+  if f.exact[name] then return true end
+  for _, p in ipairs(f.pats) do if name:find(p) then return true end end
+  return false
+end
+
 function D.init(cfg, ctx)
   local bridge = util.findName(D.isBridge, cfg.bridge)
   if not bridge then return nil, "no ME Bridge" end
@@ -47,7 +69,7 @@ function D.init(cfg, ctx)
     if cfg[k] and not peripheral.isPresent(cfg[k]) then return nil, k .. " " .. cfg[k] .. " not found" end
   end
   return {
-    bridge = bridge, from = cfg.from, items = cfg.items,
+    bridge = bridge, from = cfg.from, items = compile(cfg.items), exclude = compile(cfg.exclude),
     fluid_from = cfg.fluid_from, fluids = cfg.fluids,
     chem_from = cfg.chem_from, chemicals = cfg.chemicals,
     uses = { cfg.from, cfg.fluid_from, cfg.chem_from },
@@ -86,25 +108,28 @@ function D.read(st, rep, ctx)
   if online == false then ctx.flag(rep, "me_offline"); return end
 
   if st.from then
-    local names, occupied, size = {}, 0, nil
-    if st.items then
-      names = st.items
+    -- mine = slots holding items this sensor should move; occupied = all used slots
+    local names, mine, occupied, size = {}, 0, 0, nil
+    if st.items and not st.items.wild and not st.exclude then
+      names = st.items.list
     else
       local list = util.get(st.from, "list")
       if not list then ctx.flag(rep, "missing:" .. st.from); return end
       local seen = {}
       for _, it in pairs(list) do
         occupied = occupied + 1
-        if not seen[it.name] then seen[it.name] = true; names[#names + 1] = it.name end
+        local want = (not st.items or matches(st.items, it.name)) and not (st.exclude and matches(st.exclude, it.name))
+        if want then
+          mine = mine + 1
+          if not seen[it.name] then seen[it.name] = true; names[#names + 1] = it.name end
+        end
       end
       if occupied > 0 then size = util.get(st.from, "size") end
     end
     local moved = meter(st, rep, ctx, "item", st.from, names)
     if moved > 0 then ctx.active(rep) end
-    if occupied > 0 and moved == 0 then
-      ctx.flag(rep, "export_blocked")
-      if size and occupied >= size then ctx.flag(rep, "output_full") end
-    end
+    if mine > 0 and moved == 0 then ctx.flag(rep, "export_blocked") end
+    if size and occupied >= size and (mine == 0 or moved == 0) then ctx.flag(rep, "output_full") end
   end
 
   if st.fluid_from then
