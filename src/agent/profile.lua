@@ -67,10 +67,18 @@ end
 
 local function instantiate(id, cfg, ctx, out, problems, claimed)
   local d, err = P.driver(cfg.driver)
-  if not d then problems[#problems + 1] = "driver:" .. tostring(cfg.driver); util.err(id, err); return end
+  if not d then
+    local f = "driver:" .. tostring(cfg.driver)
+    problems[#problems + 1] = f
+    problems.why[f] = "no driver called " .. tostring(cfg.driver)
+    util.err(id, err)
+    return
+  end
   local ok, st, ierr = pcall(d.init, cfg, ctx)
   if not ok or not st then
-    problems[#problems + 1] = "missing:" .. id
+    local f = "missing:" .. id
+    problems[#problems + 1] = f
+    problems.why[f] = id .. ": " .. tostring(ok and ierr or st)
     util.warn(id, ok and ierr or st)
     return
   end
@@ -94,9 +102,10 @@ local function autoSwitch(ctx, out, problems)
   instantiate("switch:computer", { driver = "redstone", sides = "free" }, ctx, out, problems, {})
 end
 
--- Returns sensors (list), actuators (list), problems (list of flag names).
+-- Returns sensors (list), actuators (list), problems (list of flag names; problems.why
+-- maps a flag to the reason, shown on the hub instead of the bare flag).
 function P.build(profile, ctx)
-  local sensors, actuators, problems, claimed = {}, {}, {}, {}
+  local sensors, actuators, problems, claimed = {}, {}, { why = {} }, {}
 
   for _, id in ipairs(util.sortedKeys(profile.sensors or {})) do
     local cfg = profile.sensors[id]

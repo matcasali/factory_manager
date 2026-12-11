@@ -585,7 +585,7 @@ shows how to test a driver against a mock block.
 | `energy_storage` | sensor | Energy stored in a cell or machine; `no_power` when nearly empty | see file |
 | `inventory_buffer` | sensor | Fill level of a chest; `output_full` / `no_input`; optional counting | `target`, `role`, `count` |
 | `tank_level` | sensor | Fill level of a tank; `output_full` / `no_input` | `tank`, `fluid`, `capacity`, `role`, `low`, `high` |
-| `fluid_transfer` | sensor | Moves fluid from one tank to another (e.g. XP buffer to an ender tank) and counts it; `transfer_blocked` when nothing fits | `from`, `to`, `fluids`, `limit`, `counter`, `bridge` (works with any tanks, Mekanism included) |
+| `fluid_transfer` | sensor | Moves fluid from one tank to another (e.g. XP buffer to an ender tank) and counts it; `transfer_blocked` when nothing fits | `from`, `to`, `fluids`, `limit`, `counter` (pushes or pulls, whichever works; not Mekanism tanks, which computers can only read) |
 | `redstone` | switch | Redstone from computer sides or a Redstone Relay | `relay`, `sides`, `signal_when`, `strength` |
 | `power_gate` | switch | Energy Detector limit set to 0 when off | `detector`, `on_limit` |
 | `mek_redstone_mode` | switch | Mekanism redstone mode (DISABLED = on, HIGH = off) | `machines`, `on_mode`, `off_mode` |

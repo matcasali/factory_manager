@@ -1,20 +1,13 @@
--- Move fluid between two blocks on the wired network, whatever they are. The first
--- route that works is used and remembered:
---   push  the source has pushFluid (CC fluid_storage: most tanks and machines)
---   pull  the destination has pullFluid (CC can pull out of e.g. a Mekanism tank,
---         whose own peripheral has no pushFluid)
---   me    neither can: the ME Bridge imports from the source and exports into the
---         destination. Anything the destination refuses stays in ME.
--- Checked in the jars: CC's push/pull accept any peripheral whose target is a block
--- (Mekanism's are); AP 0.8.1a importFluid/exportFluid take (target, filter) and
--- return mB moved.
+-- Move fluid between two blocks on the wired network with CC alone (no ME Bridge).
+-- The first route that works is used and remembered:
+--   push  the source has pushFluid (CC generic tanks and machines)
+--   pull  the destination has pullFluid
+-- Mekanism tanks can't take part: CC reaches them without a side and Mekanism answers
+-- that with a read-only view, and their own peripheral can only read (checked in the
+-- CC and Mekanism jars). F.check explains that instead of moving nothing.
 local util = require("lib.util")
 
 local F = {}
-
-function F.isBridge(n)
-  return util.typeMatches(n, "me_?bridge") or (util.hasMethod(n, "importFluid") and util.hasMethod(n, "exportFluid"))
-end
 
 local ROUTES = {
   { name = "push",
@@ -23,24 +16,21 @@ local ROUTES = {
   { name = "pull",
     can = function(s) return util.hasMethod(s.to, "pullFluid") end,
     run = function(s, fluid, limit) return util.call(s.to, "pullFluid", s.from, limit, fluid) end },
-  { name = "me",
-    can = function(s)
-      if not s.bridge or not peripheral.isPresent(s.bridge) then s.bridge = util.findName(F.isBridge, s.bridgeName) end
-      return s.bridge ~= nil
-    end,
-    run = function(s, fluid, limit)
-      local ok, n = util.call(s.bridge, "importFluid", s.from, { name = fluid, amount = limit })
-      if not ok then return false, n end
-      if type(n) ~= "number" or n <= 0 then return true, 0 end
-      local ok2, out = util.call(s.bridge, "exportFluid", s.to, { name = fluid, amount = n })
-      if not ok2 then return false, out end
-      return true, type(out) == "number" and out or 0
-    end },
 }
 
--- A mover for from -> to. bridgeName: "auto"/nil or an ME Bridge name for the me route.
-function F.new(from, to, bridgeName)
-  return { from = from, to = to, bridgeName = bridgeName ~= "auto" and bridgeName or nil }
+function F.new(from, to) return { from = from, to = to } end
+
+-- nil if fluid can be moved between the two, else the reason it can't.
+function F.check(from, to)
+  for _, n in ipairs({ from, to }) do
+    if util.isModTank(n) then
+      return n .. " is a Mekanism tank: computers can read it but can't move fluid in or out of it."
+        .. " Use a non-Mekanism tank there (e.g. a Create fluid tank)"
+    end
+  end
+  if not F.route(F.new(from, to)) then
+    return ("neither %s nor %s can move fluid (no pushFluid / pullFluid)"):format(from, to)
+  end
 end
 
 -- Name of the first route available now, or nil.

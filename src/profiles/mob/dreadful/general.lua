@@ -5,6 +5,6 @@ return {
   sensors = {
     loot = { driver = "me_import", from = "sophisticatedstorage:barrel_1", exclude = { "minecraft:blaze_*", "reliquary:molten_core", "supplementaries:ash" } },
     power = { driver = "energy_detector", detector = "energy_detector_0", group = "mob" },
-    XP = { driver = "fluid_transfer", from = "advancedFluidTank_0", to = "enderstorage:ender_tank_0" },
+    XP = { driver = "fluid_transfer", from = "create:fluid_tank_0", to = "enderstorage:ender_tank_0", group = "mob/dreadful" },
   },
 }

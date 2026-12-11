@@ -237,6 +237,7 @@ function R.report(m, b, now)
   m.state = b.state
   m.flags = type(b.flags) == "table" and b.flags or {}
   m.gauges = type(b.gauges) == "table" and b.gauges or {}
+  m.notes = type(b.notes) == "table" and b.notes or nil -- flag -> reason from the agent
   m.agentDesired, m.actual = b.desired, b.actual
   m.up = b.up
   ingest(m, b.counters, b.gen, now, m.label, function(key)
@@ -420,7 +421,7 @@ local function wanted(m, now)
   end
   if st == "stale" then want.stale = { 1, "no report for " .. util.fmtDur((now - m.lastSeen) / 1000) } end
   for _, f in ipairs(m.flags or {}) do
-    want["flag:" .. f] = { flagSeverity(f), FLAG_TEXT[f] or f }
+    want["flag:" .. f] = { flagSeverity(f), (m.notes and type(m.notes[f]) == "string" and m.notes[f]) or FLAG_TEXT[f] or f }
   end
   if m.desired and st ~= "off" then
     local onFor = (now - (m.onSince or now)) / 60000

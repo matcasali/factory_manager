@@ -52,7 +52,7 @@ Empties a buffer into ME through an ME Bridge and counts what moved.
 | `bridge` | `"auto"` | ME Bridge `name` |
 | `items` | all items found | List of item ids; `*` wildcards allowed |
 | `exclude` | none | Item ids to leave in the buffer; `*` wildcards allowed |
-| `fluid_from` | none | Fluid tank `name` to empty into ME (CC `fluid_storage` or a Mekanism tank) |
+| `fluid_from` | none | Fluid tank `name` to empty into ME (CC tanks and Mekanism tanks) |
 | `fluids` | all fluids found | List of fluid ids (exact) |
 | `chem_from` | none | Chemical tank `name` to empty into ME |
 | `chemicals` | required with `chem_from` | List of chemical ids (exact) |
@@ -107,9 +107,11 @@ Fill level of a fluid tank (CC `fluid_storage`).
 | `gauge` | `"tank_fill"` | Gauge name (fraction with `capacity`, else mB) |
 
 ### `fluid_transfer`
-Moves fluid from one tank to another and counts it (e.g. XP buffer to an ender tank). Any tanks
-(CC `fluid_storage`, Mekanism tanks, machines): it finds a way by itself, in this order: the source
-pushes, the destination pulls, or through the ME Bridge when neither can.
+Moves fluid from one tank to another and counts it (e.g. XP buffer to an ender tank), with CC alone:
+the source pushes or the destination pulls, whichever works. No ME Bridge involved. Mekanism tanks
+can't be `from` or `to`: CC only gets a read-only view of them, so the sensor fails to start and the
+hub says why. Use a non-Mekanism tank (e.g. a Create fluid tank) there; `tank_level` can still watch
+a Mekanism tank.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -118,7 +120,6 @@ pushes, the destination pulls, or through the ME Bridge when neither can.
 | `fluids` | all fluids found | List of fluid ids (exact) |
 | `limit` | as much as fits | Most mB per fluid per report |
 | `counter` | `"fluid:<id>"` | Counter key |
-| `bridge` | `"auto"` | ME Bridge, only used when neither tank can push or pull |
 
 Gauges: `fluid_moved`, `source_mb`. Flag: `transfer_blocked`.
 

@@ -244,6 +244,7 @@ local function sendReport()
     label = label, state = rep.state, gen = counters.gen, counters = rep.counters,
     gauges = rep.gauges, flags = flags, desired = desired, actual = actual,
     up = math.floor((util.now() - startedAt) / 1000),
+    notes = next(problems.why or {}) and problems.why or nil,
   }
   if rep.groups then
     body.gc, body.gg = {}, {}

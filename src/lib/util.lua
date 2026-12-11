@@ -39,6 +39,14 @@ function M.fluidsIn(name)
   return nil
 end
 
+-- A tank with its own (Mekanism) peripheral instead of CC's generic one. CC's
+-- pushFluid/pullFluid reach such a block without a side, and Mekanism answers that with a
+-- read-only view, so they move nothing. (The ME Bridge uses the block itself, so
+-- me_import can still empty one; checked in the CC, AP and Mekanism jars.)
+function M.isModTank(name)
+  return not M.hasMethod(name, "tanks") and M.isFluidHolder(name)
+end
+
 function M.isFluidHolder(name)
   return M.hasMethod(name, "tanks") or (M.hasMethod(name, "getStored") and M.hasMethod(name, "getCapacity")
     and not M.hasMethod(name, "getEnergy") and not M.typeMatches(name, "chemical"))
