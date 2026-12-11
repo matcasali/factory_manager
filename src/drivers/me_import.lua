@@ -85,11 +85,30 @@ end
 
 local METHOD = { item = "importItem", fluid = "importFluid", chem = "importChemical" }
 
-local function import(st, kind, target, name)
+-- Most calls per item/fluid per report. Sources can cap one call (a Mekanism tank gives
+-- at most its tier's output, e.g. 16000 mB for an elite tank), so keep asking while
+-- each call still moves something.
+local MAX_CALLS = 32
+
+local function importOnce(st, kind, target, name)
   local ok, moved, err = util.call(st.bridge, METHOD[kind], IMPORT_ARGS(target, { name = name }))
   if not ok then return nil, moved end
   if type(moved) ~= "number" then return nil, err or "no count returned" end
   return moved
+end
+
+local function import(st, kind, target, name)
+  local total = 0
+  for _ = 1, MAX_CALLS do
+    local moved, err = importOnce(st, kind, target, name)
+    if not moved then
+      if total > 0 then return total end
+      return nil, err
+    end
+    total = total + moved
+    if moved <= 0 then break end
+  end
+  return total
 end
 
 local function meter(st, rep, ctx, kind, target, names)

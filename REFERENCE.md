@@ -44,7 +44,9 @@ Every sensor also takes:
 | `group` | none | Group path (e.g. `"mob/dreadful"`): counters and gauges go to that group instead of this factory. Flags stay here. A group's figure for a key is its own measurement if it has one, else the sum below it |
 
 ### `me_import`
-Empties a buffer into ME through an ME Bridge and counts what moved.
+Empties a buffer into ME through an ME Bridge and counts what moved. It keeps asking (up to 32
+times per item or fluid per report) while each call still moves something, because some sources
+cap one call (a Mekanism tank gives at most its tier's output, e.g. 16000 mB for an elite tank).
 
 | Option | Default | Meaning |
 |---|---|---|

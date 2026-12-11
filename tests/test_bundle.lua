@@ -184,6 +184,26 @@ trOut = table.concat(tr.out, "\n")
 check(trOut:find("is a Mekanism tank", 1, true) ~= nil and bridgeCalls == 0,
   "Mekanism tank: clear message, no ME Bridge used (" .. trOut:gsub("\n", " | "):sub(1, 160) .. ")")
 
+-- an elite Mekanism tank gives at most 16000 mB per call: keep asking in one report
+local LV = { name = "minecraft:lava", amount = 100000 }
+local lavaCalls = 0
+local rateBridge = { types = { "me_bridge" }, methods = {
+  isOnline = function() return true end, getCraftingCPUs = function() return {} end, getCells = function() return {} end,
+  importItem = function() return 0 end,
+  importFluid = function(target, f)
+    lavaCalls = lavaCalls + 1
+    if target ~= "eliteFluidTank_0" or f.name ~= LV.name then return 0 end
+    local n = math.min(LV.amount, 16000); LV.amount = LV.amount - n; return n
+  end } }
+tr.args = { "me_import", "fluid_from=eliteFluidTank_0" }
+tr.peripherals = { eliteFluidTank_0 = mekTankOf(LV, 128000), me_bridge_6 = rateBridge }
+tr.out = {}
+SIM.boot(tr)
+SIM.run(3)
+trOut = table.concat(tr.out, "\n")
+check(trOut:find("counter fluid:minecraft:lava = 100k", 1, true) ~= nil and LV.amount == 0 and lavaCalls <= 8,
+  "a tank capped per call is emptied in one report (" .. lavaCalls .. " calls; " .. trOut:gsub("\n", " | "):sub(1, 120) .. ")")
+
 print("== two farms sharing one barrel: whitelist and blacklist")
 hub.files["fm/code/profiles/mob/blaze.lua"] = [[
 return { extends = "default", discover = false, switch = false,
