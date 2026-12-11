@@ -1,11 +1,11 @@
 -- Sensor: keeps a factory's input stocked and counts what it put in as usage.
--- Whatever it moves is counted under use:item:<id>, which the hub shows apart from
--- production (and adds up per group like everything else).
+-- Whatever it moves is counted under use:item:<id> / use:fluid:<id>, which the hub shows
+-- apart from production (and adds up per group like everything else).
 --
 -- Config:
---   to      = name            the factory's input: the machine itself or its input chest.
---                             Must be an inventory CC can list (has list()).
---   from    = name | "me"     where the items come from: a chest/barrel on the network, or
+--   to      = name            the factory's input: the machine itself or its input chest/tank.
+--                             With items it must be an inventory CC can list (has list()).
+--   from    = name | "me"     where it comes from: a chest/barrel/tank on the network, or
 --                             "me" for the ME system through the ME Bridge
 --   bridge  = "auto" | name   ME Bridge, only with from = "me"
 --   items   = { ["minecraft:coal"] = 64, ["minecraft:iron_ore"] = 128 }
@@ -13,21 +13,33 @@
 --           | { "minecraft:coal", "minecraft:*_ore" }
 --               as many as `to` takes
 --             Wildcards (*) only with a chest source: ME needs exact ids.
+--   fluids  = { ["minecraft:water"] = 8000 }   keep up to this many mB in `to`
+--           | { "minecraft:water" }            as much as `to` takes
+--             Exact ids only. Keep amounts need `to` to show its level (tanks()); Mekanism
+--             machines don't, so list the fluid without an amount for them.
+--             From a tank, both ends must be non-Mekanism (CC moves the fluid, see
+--             lib.fluids). From "me", the ME Bridge puts it in, Mekanism or not.
 --   to_slot = nil | n         only put items into this slot of `to`
---   limit   = nil | n         most of each item to move per report
+--   limit   = nil | n         most of each item (or mB of each fluid) to move per report
 --
--- CC (pushItems) and AP 0.8.2a (exportItem(target, {name, count, toSlot}) -> count moved,
--- getItem({name}) -> item table or nil) checked in their jars.
+-- CC (pushItems, pushFluid/pullFluid, tanks) and AP 0.8.2a (exportItem(target, {name, count,
+-- toSlot}) / exportFluid(target, {name, amount}) -> amount moved; getItem / getFluid({name})
+-- -> table or nil) checked in their jars.
 --
 -- Nothing is fed while the factory is switched off.
 --
--- Gauge: fed (items moved this report).
--- Flags: feed_empty    an item `to` has none of, and the source has none either
+-- Gauges: fed (items moved this report), fed_mb (mB of fluid moved this report).
+-- Flags: feed_empty    an input `to` has none of, and the source has none either
 --        feed_blocked  below its keep amount, the source has it, but nothing went in
 
 local util = require("lib.util")
+local fluids = require("lib.fluids")
 
 local D = { kind = "sensor", name = "feeder" }
+
+-- A target can take only so much per call (and an ME export of fluid may be split), so
+-- one report keeps asking while each call still moves something.
+local MAX_CALLS = 32
 
 local function isBridge(n)
   return util.typeMatches(n, "me_?bridge")
@@ -36,8 +48,8 @@ end
 
 local function toPattern(s) return "^" .. s:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0"):gsub("%*", ".*") .. "$" end
 
--- items -> list of { id = exact or nil, pat = pattern or nil, keep = n or nil }
-local function parseItems(items)
+-- items/fluids -> list of { id = exact or nil, pat = pattern or nil, keep = n or nil }
+local function parseList(items)
   local out = {}
   local function add(id, keep)
     if id:find("*", 1, true) then out[#out + 1] = { pat = toPattern(id), keep = keep, src = id }
@@ -51,15 +63,28 @@ local function parseItems(items)
   return out
 end
 
+local function given(v)
+  if type(v) == "string" then v = { v } end
+  if type(v) == "table" and next(v) ~= nil then return v end
+end
+
 function D.init(cfg, ctx)
   if not cfg.to or not peripheral.isPresent(cfg.to) then return nil, "to " .. tostring(cfg.to) .. " not found" end
-  if not util.hasMethod(cfg.to, "list") then
+  local items, fl = given(cfg.items), given(cfg.fluids)
+  if not items and not fl then return nil, "feeder needs items or fluids" end
+  items = items and parseList(items) or {}
+  fl = fl and parseList(fl) or {}
+  if #items > 0 and not util.hasMethod(cfg.to, "list") then
     return nil, cfg.to .. " is not an inventory computers can see into (no list())"
   end
-  local items = type(cfg.items) == "string" and { cfg.items } or cfg.items
-  if type(items) ~= "table" or not next(items) then return nil, "feeder needs items" end
-  items = parseItems(items)
-  local st = { to = cfg.to, items = items, to_slot = cfg.to_slot, limit = cfg.limit, uses = { cfg.to } }
+  for _, f in ipairs(fl) do
+    if f.pat then return nil, "fluid " .. f.src .. ": fluids need exact ids (no *)" end
+    if f.keep and not util.hasMethod(cfg.to, "tanks") then
+      return nil, cfg.to .. " doesn't show its fluid level, so it can't keep " .. f.id .. " at an amount."
+        .. " List it without one to fill it as much as it takes: fluids = { \"" .. f.id .. "\" }"
+    end
+  end
+  local st = { to = cfg.to, items = items, fluids = fl, to_slot = cfg.to_slot, limit = cfg.limit, uses = { cfg.to } }
   if cfg.from == "me" then
     st.bridge = util.findName(isBridge, cfg.bridge)
     if not st.bridge then return nil, "no ME Bridge" end
@@ -68,8 +93,13 @@ function D.init(cfg, ctx)
     end
   else
     if not cfg.from or not peripheral.isPresent(cfg.from) then return nil, "from " .. tostring(cfg.from) .. " not found" end
-    if not util.hasMethod(cfg.from, "pushItems") then
+    if #items > 0 and not util.hasMethod(cfg.from, "pushItems") then
       return nil, cfg.from .. " is not an inventory computers can take from (no pushItems)"
+    end
+    if #fl > 0 then
+      local why = fluids.check(cfg.from, cfg.to)
+      if why then return nil, why end
+      st.mover = fluids.new(cfg.from, cfg.to)
     end
     st.from = cfg.from
     st.uses[2] = cfg.from
@@ -83,11 +113,44 @@ local function countIn(list)
   return t
 end
 
+-- mB of each fluid in a block's tanks, or nil if it can't be read.
+local function tankLevels(name)
+  local t = util.get(name, "tanks")
+  if type(t) ~= "table" then return nil end
+  local out = {}
+  for _, f in pairs(t) do
+    if type(f) == "table" and f.name then out[f.name] = (out[f.name] or 0) + (f.amount or 0) end
+  end
+  return out
+end
+
 -- How many of `id` to move now (nil = as many as fit), or 0 for none.
 local function want(st, it, have)
   local n = it.keep and math.max(0, it.keep - (have or 0)) or nil
   if st.limit then n = n and math.min(n, st.limit) or st.limit end
   return n
+end
+
+-- Call once(left) until `need` is moved (nil = no cap) or a call moves nothing.
+local function repeatMove(once, need)
+  local total = 0
+  for _ = 1, MAX_CALLS do
+    local left = need and need - total or nil
+    if left and left <= 0 then break end
+    local n = once(left)
+    if not n or n <= 0 then break end
+    total = total + n
+  end
+  return total
+end
+
+-- Nothing moved: say why if it matters. inSrc = amount in the source (nil = unknown).
+local function nothingMoved(rep, ctx, it, have, inSrc)
+  if inSrc == 0 then
+    if (have or 0) == 0 then ctx.flag(rep, "feed_empty") end
+  elseif inSrc and it.keep then
+    ctx.flag(rep, "feed_blocked")
+  end
 end
 
 local function feedFromChest(st, rep, ctx, have)
@@ -120,16 +183,13 @@ local function feedFromChest(st, rep, ctx, have)
         end
       end
       if moved > 0 then ctx.add("use:item:" .. it.id, moved); total = total + moved
-      elseif not stock[it.id] then
-        if (have[it.id] or 0) == 0 then ctx.flag(rep, "feed_empty") end
-      elseif it.keep then ctx.flag(rep, "feed_blocked") end
+      else nothingMoved(rep, ctx, it, have[it.id], stock[it.id] or 0) end
     end
   end
   return total
 end
 
 local function feedFromME(st, rep, ctx, have)
-  if util.get(st.bridge, "isOnline") == false then ctx.flag(rep, "me_offline"); return 0 end
   local total = 0
   for _, it in ipairs(st.items) do
     local need = want(st, it, have[it.id])
@@ -142,10 +202,47 @@ local function feedFromME(st, rep, ctx, have)
       else
         if not ok then ctx.debug("feeder", it.id, moved) end
         local s = util.get(st.bridge, "getItem", { name = it.id })
-        local inME = type(s) == "table" and (s.count or s.amount) or 0
-        if inME <= 0 then
-          if (have[it.id] or 0) == 0 then ctx.flag(rep, "feed_empty") end
-        elseif it.keep then ctx.flag(rep, "feed_blocked") end
+        nothingMoved(rep, ctx, it, have[it.id], type(s) == "table" and (s.count or s.amount) or 0)
+      end
+    end
+  end
+  return total
+end
+
+local function feedFluids(st, rep, ctx)
+  local have = tankLevels(st.to) or {}
+  local stock = st.mover and tankLevels(st.from) -- nil when the source can't be read
+  local total = 0
+  for _, f in ipairs(st.fluids) do
+    local need = want(st, f, have[f.id])
+    if need ~= 0 then
+      local once
+      if st.bridge then
+        once = function(left)
+          local ok, m = util.call(st.bridge, "exportFluid", st.to, { name = f.id, amount = left })
+          if not ok then ctx.debug("feeder", f.id, m) end
+          return ok and type(m) == "number" and m or 0
+        end
+      else
+        once = function(left)
+          local m, err = fluids.move(st.mover, f.id, left)
+          if not m then ctx.debug("feeder", f.id, err) end
+          return m or 0
+        end
+      end
+      local moved = repeatMove(once, need)
+      if moved > 0 then
+        ctx.add("use:fluid:" .. f.id, moved)
+        total = total + moved
+      else
+        local inSrc
+        if st.bridge then
+          local s = util.get(st.bridge, "getFluid", { name = f.id })
+          inSrc = type(s) == "table" and (s.amount or s.count) or 0
+        elseif stock then
+          inSrc = stock[f.id] or 0
+        end
+        nothingMoved(rep, ctx, f, have[f.id], inSrc)
       end
     end
   end
@@ -153,13 +250,24 @@ local function feedFromME(st, rep, ctx, have)
 end
 
 function D.read(st, rep, ctx)
-  if ctx.isOn and not ctx.isOn() then ctx.gauge(rep, "fed", 0); return end
-  local dst = util.get(st.to, "list")
-  if not dst then ctx.flag(rep, "missing:" .. st.to); return end
-  local have = countIn(dst)
-  local fed = st.bridge and feedFromME(st, rep, ctx, have) or feedFromChest(st, rep, ctx, have)
-  ctx.gauge(rep, "fed", fed)
-  if fed > 0 then ctx.active(rep) end
+  local hasItems, hasFluids = #st.items > 0, #st.fluids > 0
+  local function gauges(fed, mb)
+    if hasItems then ctx.gauge(rep, "fed", fed) end
+    if hasFluids then ctx.gauge(rep, "fed_mb", mb) end
+  end
+  if ctx.isOn and not ctx.isOn() then gauges(0, 0); return end
+  if not peripheral.isPresent(st.to) then ctx.flag(rep, "missing:" .. st.to); return end
+  if st.bridge and util.get(st.bridge, "isOnline") == false then ctx.flag(rep, "me_offline"); gauges(0, 0); return end
+  local fed, mb = 0, 0
+  if hasItems then
+    local dst = util.get(st.to, "list")
+    if not dst then ctx.flag(rep, "missing:" .. st.to); return end
+    local have = countIn(dst)
+    fed = st.bridge and feedFromME(st, rep, ctx, have) or feedFromChest(st, rep, ctx, have)
+  end
+  if hasFluids then mb = feedFluids(st, rep, ctx) end
+  gauges(fed, mb)
+  if fed > 0 or mb > 0 then ctx.active(rep) end
 end
 
 return D

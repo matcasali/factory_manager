@@ -184,6 +184,24 @@ trOut = table.concat(tr.out, "\n")
 check(trOut:find("is a Mekanism tank", 1, true) ~= nil and bridgeCalls == 0,
   "Mekanism tank: clear message, no ME Bridge used (" .. trOut:gsub("\n", " | "):sub(1, 160) .. ")")
 
+-- energy detector on a load that draws in bursts: 1000 FE every 4th tick (250 FE/t on
+-- average). One reading per report always lands on the same tick of the pattern; the
+-- per-tick samples average it out.
+local burstDet = { types = { "energy_detector" }, mainThread = false, methods = { -- AP: plain @LuaFunction
+  getTransferRate = function() return math.floor(SIM.now / 50) % 4 == 0 and 1000 or 0 end,
+  getTransferRateLimit = function() return 2147483647 end,
+  setTransferRateLimit = function() end } }
+tr.args = { "energy_detector", "detector=energy_detector_9" }
+tr.peripherals = { energy_detector_9 = burstDet }
+tr.out = {}
+SIM.boot(tr)
+SIM.run(8)
+trOut = table.concat(tr.out, "\n")
+local lastRate
+for v in trOut:gmatch("gauge%s+fe_in_rate = ([%d%.]+)") do lastRate = tonumber(v) end
+check(lastRate and math.abs(lastRate - 250) < 25,
+  "bursty load: FE/t is the average over every tick (" .. tostring(lastRate) .. "; " .. trOut:gsub("\n", " | "):sub(1, 200) .. ")")
+
 -- an elite Mekanism tank gives at most 16000 mB per call: keep asking in one report
 local LV = { name = "minecraft:lava", amount = 100000 }
 local lavaCalls = 0
@@ -357,7 +375,11 @@ hub.files["fm/code/profiles/test/feed.lua"] = [[
 return { extends = "default", discover = false, switch = false,
   sensors = { coal = { driver = "feeder", from = "minecraft:chest_1", to = "furnace_0", items = { ["minecraft:coal"] = 16 } },
               ore = { driver = "feeder", from = "me", to = "furnace_0", items = { ["minecraft:iron_ore"] = 8 }, bridge = "me_bridge_8" },
-              water = { driver = "fluid_transfer", from = "tank_w", to = "boiler_0", used = true } } }
+              water = { driver = "fluid_transfer", from = "tank_w", to = "boiler_0", used = true },
+              lava = { driver = "feeder", from = "me", to = "boiler_1", fluids = { ["minecraft:lava"] = 4000 }, bridge = "me_bridge_8" },
+              steam = { driver = "feeder", from = "tank_s", to = "boiler_1", fluids = { ["minecraft:steam"] = 2000 } },
+              mek = { driver = "feeder", from = "me", to = "chemicalInfuser_0", fluids = "mekanism:brine", bridge = "me_bridge_8" },
+              bad = { driver = "feeder", from = "me", to = "chemicalInfuser_0", fluids = { ["minecraft:water"] = 1000 }, bridge = "me_bridge_8" } } }
 ]]
 SIM.boot(hub)
 local FURN, CHEST, MEI = {}, { [1] = { name = "minecraft:coal", count = 64 }, [2] = { name = "minecraft:coal", count = 10 } }, { ["minecraft:iron_ore"] = 20 }
@@ -379,10 +401,27 @@ local chest1 = { types = { "minecraft:chest", "inventory" }, methods = {
 local furnace = { types = { "minecraft:furnace", "inventory" }, methods = {
   list = function() return listOf(FURN) end, size = function() return 3 end,
   pushItems = function() return 0 end, pullItems = function() return 0 end } }
-local exports = 0
+local exports, fexports = 0, 0
+-- fluids: ME gives at most 1000 mB per export call; boiler_1 holds lava (8000) and steam
+-- (4000); the Mekanism-style machine takes up to 3000 mB of brine and shows no tanks()
+local MEF = { ["minecraft:lava"] = 10000, ["mekanism:brine"] = 50000 }
+local B1 = { ["minecraft:lava"] = 0, ["minecraft:steam"] = 0 }
+local B1CAP = { ["minecraft:lava"] = 8000, ["minecraft:steam"] = 4000 }
+local MEKW = { amount = 0 }
+local S = { steam = 3000 }
 local itemBridge = { types = { "me_bridge" }, methods = {
   isOnline = function() return true end, getCraftingCPUs = function() return {} end, getCells = function() return {} end,
   getItem = function(f) return MEI[f.name] and { name = f.name, count = MEI[f.name] } or nil end,
+  getFluid = function(f) return MEF[f.name] and { name = f.name, amount = MEF[f.name] } or nil end,
+  exportFluid = function(target, f)
+    fexports = fexports + 1
+    local n = math.min(f.amount or math.huge, MEF[f.name] or 0, 1000)
+    if target == "boiler_1" and B1CAP[f.name] then n = math.min(n, B1CAP[f.name] - B1[f.name]); B1[f.name] = B1[f.name] + n
+    elseif target == "chemicalInfuser_0" and f.name == "mekanism:brine" then n = math.min(n, 3000 - MEKW.amount); MEKW.amount = MEKW.amount + n
+    else return 0 end
+    MEF[f.name] = MEF[f.name] - n
+    return n
+  end,
   exportItem = function(target, f)
     exports = exports + 1
     if target ~= "furnace_0" then return 0 end
@@ -397,11 +436,25 @@ local waterTank = { types = { "fluid_storage" }, methods = {
     local n = math.min(W.src, 1000); W.src = W.src - n; W.dst = W.dst + n; return n
   end } }
 local boiler = { types = { "fluid_storage" }, methods = { tanks = function() return { { name = "minecraft:water", amount = W.dst } } end } }
+local boiler1 = { types = { "fluid_storage" }, methods = { tanks = function()
+  local o = {}
+  for n, a in pairs(B1) do if a > 0 then o[#o + 1] = { name = n, amount = a } end end
+  return o
+end } }
+local steamTank = { types = { "fluid_storage" }, methods = {
+  tanks = function() return S.steam > 0 and { { name = "minecraft:steam", amount = S.steam } } or {} end,
+  pushFluid = function(to, limit, name)
+    if to ~= "boiler_1" or (name and name ~= "minecraft:steam") then return 0 end
+    local n = math.min(limit or math.huge, S.steam, 500, B1CAP["minecraft:steam"] - B1["minecraft:steam"])
+    S.steam = S.steam - n; B1["minecraft:steam"] = B1["minecraft:steam"] + n
+    return n
+  end } }
+local infuser = { types = { "chemicalInfuser" }, methods = { getEnergy = function() return 0 end } }
 local fdc = SIM.computer(73, "test/feed", { program = "disk/install.lua" })
 for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then fdc.files[k] = v end end
 fdc.args, fdc.nextProgram = { "agent" }, "/startup.lua"
 fdc.peripherals = { back = modem(), ["minecraft:chest_1"] = chest1, furnace_0 = furnace, me_bridge_8 = itemBridge,
-  tank_w = waterTank, boiler_0 = boiler }
+  tank_w = waterTank, boiler_0 = boiler, boiler_1 = boiler1, tank_s = steamTank, chemicalInfuser_0 = infuser }
 SIM.boot(fdc)
 SIM.run(30)
 local function inFurn(name) for _, v in pairs(FURN) do if v.name == name then return v.count end end return 0 end
@@ -409,11 +462,23 @@ local Rf = SIM.mod(hub, "hub.registry")
 local fm = Rf.get("test/feed")
 check(inFurn("minecraft:coal") == 16 and inFurn("minecraft:iron_ore") == 8, "feeder fills up to the keep amounts ("
   .. inFurn("minecraft:coal") .. " coal, " .. inFurn("minecraft:iron_ore") .. " ore)")
--- the furnace burns some
+check(B1["minecraft:lava"] == 4000 and B1["minecraft:steam"] == 2000 and MEKW.amount == 3000,
+  "fluid feeder fills to keep amounts, and as much as it takes without one (lava " .. B1["minecraft:lava"]
+  .. ", steam " .. B1["minecraft:steam"] .. ", machine " .. MEKW.amount .. ")")
+local falerts0 = table.concat(fm and Rf.alertTexts(fm) or {}, " / ")
+check(falerts0:find("doesn't show its fluid level", 1, true) ~= nil, "a keep amount on a machine without tanks() is refused (" .. falerts0 .. ")")
+-- the furnace burns some, the boiler and the machine use their fluids
 for _, v in pairs(FURN) do v.count = v.name == "minecraft:coal" and 6 or 5 end
+B1["minecraft:lava"], B1["minecraft:steam"], MEKW.amount = 1000, 0, 0
 SIM.run(15)
 fm = Rf.get("test/feed")
 local fc = fm and fm.counters or {}
+check(fc["use:fluid:minecraft:lava"] == 7000 and fc["use:fluid:minecraft:steam"] == 3000 and fc["use:fluid:mekanism:brine"] == 6000
+  and B1["minecraft:lava"] == 4000 and MEF["minecraft:lava"] == 3000,
+  "fluid usage counted from ME and from a tank (lava " .. tostring(fc["use:fluid:minecraft:lava"]) .. ", steam "
+  .. tostring(fc["use:fluid:minecraft:steam"]) .. ", brine " .. tostring(fc["use:fluid:mekanism:brine"]) .. ")")
+local fsteamAlerts = table.concat(fm and Rf.alertTexts(fm) or {}, " / ")
+check(not fsteamAlerts:find("out of an input", 1, true), "a source running low is not 'out' while the input still has some (" .. fsteamAlerts .. ")")
 check(fc["use:item:minecraft:coal"] == 26 and fc["use:item:minecraft:iron_ore"] == 11 and inFurn("minecraft:coal") == 16,
   "usage counted from a chest and from ME (" .. tostring(fc["use:item:minecraft:coal"]) .. ", " .. tostring(fc["use:item:minecraft:iron_ore"]) .. ")")
 check(fc["use:fluid:minecraft:water"] == 5000 and not fc["fluid:minecraft:water"], "fluid_transfer used = true counts water as usage")
@@ -435,9 +500,11 @@ check(falerts:find("out of an input item", 1, true) ~= nil, "out of an input ite
 SIM.mod(hub, "hub.commands").exec("modules test/feed off", { src = "terminal" })
 SIM.run(15)
 for _, v in pairs(FURN) do if v.name == "minecraft:iron_ore" then v.count = 0 end end
-local before = exports
+B1["minecraft:lava"] = 0
+local before, fbefore = exports, fexports
 SIM.run(15)
-check(exports == before and inFurn("minecraft:iron_ore") == 0, "nothing is fed while the factory is off")
+check(exports == before and inFurn("minecraft:iron_ore") == 0 and fexports == fbefore and B1["minecraft:lava"] == 0,
+  "nothing is fed while the factory is off")
 fm = Rf.get("test/feed")
 check(not (fm.flags and table.concat(fm.flags, " "):find("still_running")), "feeder does not trip still_running")
 SIM.mod(hub, "hub.commands").exec("modules test/feed on", { src = "terminal" })

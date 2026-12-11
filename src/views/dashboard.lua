@@ -540,20 +540,33 @@ end
 
 ---------------------------------------------------------------- detail page
 
-local function outputsDoc(m, w)
-  local d = doc(w)
-  local nameW = math.max(8, w - 22)
-  d:row({ { "t", 1, "OUTPUT / INPUT", C.dim }, { "r", nameW + 10, "now", C.dim }, { "r", -1, "last hour", C.dim } })
+-- Rate table: name | now (last report) | avg (~2 min) | last hour. The avg column is
+-- dropped when the page is too narrow. colOf(k) -> colour of the name and now.
+local function rateRows(d, w, title, x, colOf)
+  local wide = w >= 44
+  local nameW = math.max(8, w - (wide and 33 or 22))
+  local nowX, avgX = nameW + 10, nameW + 21
+  local head = { { "t", 1, title, C.dim }, { "r", nowX, "now", C.dim }, { "r", -1, "last hour", C.dim } }
+  if wide then table.insert(head, 3, { "r", avgX, "avg", C.dim }) end
+  d:row(head)
   local keys = {}
-  for k in pairs(m.h or {}) do keys[k] = true end
-  for k in pairs(m.r or {}) do keys[k] = true end
+  for k in pairs(x.h or {}) do keys[k] = true end
+  for k in pairs(x.r or {}) do keys[k] = true end
   if not next(keys) then d:text("nothing counted yet", C.dim) end
   for _, k in ipairs(util.sortedKeys(keys)) do
-    local col = k:find("^use:") and C.orange or C.text
-    d:row({ { "t", 1, util.trunc(util.shortKey(k), nameW - 1), col },
-      { "r", nameW + 10, util.fmtRate(k, (m.r or {})[k]), col },
-      { "r", -1, util.fmt((m.h or {})[k] or 0), C.dim } })
+    local col = colOf(k)
+    local now = (x.i or {})[k]
+    local row = { { "t", 1, util.trunc(util.shortKey(k), nameW - 1), col },
+      { "r", nowX, now and util.fmtRate(k, now) or "-", col },
+      { "r", -1, util.fmt((x.h or {})[k] or 0), C.dim } }
+    if wide then table.insert(row, 3, { "r", avgX, util.fmtRate(k, (x.r or {})[k]), C.dim }) end
+    d:row(row)
   end
+end
+
+local function outputsDoc(m, w)
+  local d = doc(w)
+  rateRows(d, w, "OUTPUT / INPUT", m, function(k) return k:find("^use:") and C.orange or C.text end)
   return d
 end
 
@@ -651,21 +664,12 @@ end
 
 local function totalsDoc(g, w)
   local d = doc(w)
-  local nameW = math.max(8, w - 22)
-  d:row({ { "t", 1, "TOTALS", C.dim }, { "r", nameW + 10, "now", C.dim }, { "r", -1, "last hour", C.dim } })
-  local keys = {}
-  for k in pairs(g.h or {}) do keys[k] = true end
-  for k in pairs(g.r or {}) do keys[k] = true end
-  if not next(keys) then d:text("nothing counted yet", C.dim) end
   local anyOwn = false
-  for _, k in ipairs(util.sortedKeys(keys)) do
+  rateRows(d, w, "TOTALS", g, function(k)
     local own = isOwn(g, k)
     anyOwn = anyOwn or own
-    local col = own and C.info or (k:find("^use:") and C.orange or C.text)
-    d:row({ { "t", 1, util.trunc(util.shortKey(k), nameW - 1), col },
-      { "r", nameW + 10, util.fmtRate(k, (g.r or {})[k]), col },
-      { "r", -1, util.fmt((g.h or {})[k] or 0), C.dim } })
-  end
+    return own and C.info or (k:find("^use:") and C.orange or C.text)
+  end)
   if anyOwn then d:text("blue: measured for the whole group", C.dim) end
   if next(g.ga or {}) then
     d:blank()

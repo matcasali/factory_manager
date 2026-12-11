@@ -326,6 +326,21 @@ local function reportLoop()
   end
 end
 
+-- Sensors that need more than one reading per report (energy detectors) sample every tick.
+local function sampleLoop()
+  while true do
+    local any = false
+    for _, s in ipairs(sensors) do
+      if s.driver.sample then
+        any = true
+        local ok, err = pcall(s.driver.sample, s.st)
+        if not ok then util.err(s.id, err) end
+      end
+    end
+    sleep(any and 0.05 or 1)
+  end
+end
+
 -- Rebuild drivers when peripherals come and go (debounced).
 local function watchLoop()
   local timer
@@ -366,6 +381,6 @@ end
 rebuild()
 applySwitch()
 
-local loops = { netLoop, helloLoop, reportLoop, watchLoop }
+local loops = { netLoop, helloLoop, reportLoop, watchLoop, sampleLoop }
 if profile.screen ~= false then loops[#loops + 1] = screenLoop end
 parallel.waitForAny(table.unpack(loops))

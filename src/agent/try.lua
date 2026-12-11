@@ -82,6 +82,12 @@ else
     local okR, rerr = pcall(d.read, st, rep, ctx)
     print(("read %d:%s"):format(i, okR and "" or (" error " .. tostring(rerr))))
     show(rep)
-    if i < 3 then sleep(2) end
+    if i < 3 then
+      if d.sample then
+        for _ = 1, 40 do pcall(d.sample, st); sleep(0.05) end -- 2 s, every tick
+      else
+        sleep(2)
+      end
+    end
   end
 end

@@ -130,6 +130,15 @@ local function topKeys(t, n)
   return out
 end
 
+-- Last-report rates for the keys a view shows (0 when nothing moved last report).
+local function nowOf(inst, r, h)
+  local out = {}
+  for _, t in ipairs({ r, h }) do
+    for k in pairs(t) do out[k] = (inst or {})[k] or 0 end
+  end
+  return out
+end
+
 function H.buildState()
   local now = util.now()
   local mods, online = {}, 0
@@ -143,10 +152,11 @@ function H.buildState()
     end
     local covered = {}
     for key in pairs(m.produces or {}) do if H.rules[key] then covered[#covered + 1] = key end end
+    local r, h = topKeys(rate, 8), topKeys(hour, 8)
     mods[label] = {
       g = m.group, n = m.name, id = m.id, st = m.status or "offline", d = m.desired, a = m.actual,
       ad = m.agentDesired, why = m.why, pr = R.priority(m), prim = R.primary(m),
-      r = topKeys(rate, 8), h = topKeys(hour, 8), ga = gaugesView(m.gauges), fl = m.flags,
+      r = r, h = h, i = nowOf(m.inst, r, h), ga = gaugesView(m.gauges), fl = m.flags,
       al = R.alertTexts(m), sev = R.severity(m), ago = m.lastSeen and math.floor((now - m.lastSeen) / 1000),
       rules = covered, profile = m.profile, up = m.up,
     }
@@ -171,6 +181,7 @@ function H.buildState()
     for _, k in ipairs(own) do
       groups[path].r[k], groups[path].h[k] = rate[k], nd.hour[k]
     end
+    groups[path].i = nowOf(nd.inst, groups[path].r, groups[path].h)
   end
   return {
     t = now, hub = os.getComputerID(), modules = mods, switches = H.switches, power = H.power,

@@ -12,9 +12,9 @@ local function findMonitor()
   return util.findName(function(n) return peripheral.hasType(n, "monitor") end)
 end
 
--- Rates per minute from a ring of (time, counters) samples.
-local function rates(hist)
-  local a, b = hist[1], hist[#hist]
+-- Rates per minute between samples i and j of a ring of (time, counters) samples.
+local function rates(hist, i, j)
+  local a, b = hist[i or 1], hist[j or #hist]
   local out = {}
   if not a or a == b then return out end
   local dt = (b.t - a.t) / 60000
@@ -44,12 +44,20 @@ local function draw(mon, opts, hist)
   cv:writeR(w - 1, 2, sw, s.fault and C.fault or C.dim)
 
   local y = 4
+  -- now = the last report, avg = about the last minute
   local r = rates(hist)
+  local n = #hist >= 2 and rates(hist, #hist - 1, #hist) or r
+  local function fmt(k, v) return k:find("^fe:") and (util.fmt(v / 1200) .. " FE/t") or (util.fmt(v) .. "/m") end
   for _, k in ipairs(util.sortedKeys(r, function(a, b) return (r[a] or 0) > (r[b] or 0) end)) do
     if y > h - 3 then break end
-    local txt = k:find("^fe:") and (util.fmt(r[k] / 1200) .. " FE/t") or (util.fmt(r[k]) .. "/m")
-    cv:write(2, y, util.pad(util.shortKey(k), w - 14), C.dim)
-    cv:writeR(w - 1, y, txt, r[k] > 0 and C.text or C.dim)
+    local nowTxt, avgTxt = fmt(k, n[k] or 0), fmt(k, r[k])
+    local room = w - 2 - #nowTxt - 1
+    if room - #avgTxt - 1 >= 8 then
+      cv:writeR(w - 2 - #nowTxt, y, avgTxt, C.dim)
+      room = room - #avgTxt - 1
+    end
+    cv:write(2, y, util.trunc(util.shortKey(k), room - 1), C.dim)
+    cv:writeR(w - 1, y, nowTxt, (n[k] or 0) > 0 and C.text or C.dim)
     y = y + 1
   end
 

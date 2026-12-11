@@ -74,6 +74,11 @@ FE flow through an Energy Detector, integrated into a counter.
 
 Gauge: `fe_in_rate` for `fe:in`, `fe_out_rate` for `fe:out` (`<counter>_rate`), in FE/t.
 
+The detector only reports what went through in the previous tick, so the agent reads it every
+tick and averages over the report. A single reading per report misses loads that draw in bursts.
+The flow only counts what passes through the detector: power reaching the machine by another
+side, cable or flux point isn't seen.
+
 ### `energy_storage`
 Energy stored in anything with `getEnergy` / `getEnergyCapacity`.
 
@@ -127,20 +132,30 @@ a Mekanism tank.
 Gauges: `fluid_moved`, `source_mb`. Flag: `transfer_blocked`.
 
 ### `feeder`
-Keeps a factory's input stocked and counts what it puts in as usage (`use:item:<id>`). Feeds nothing
-while the factory is switched off.
+Keeps a factory's input stocked with items and/or fluids and counts what it puts in as usage
+(`use:item:<id>`, `use:fluid:<id>`). Feeds nothing while the factory is switched off.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `to` | required | The machine or its input chest; must be an inventory computers can list |
-| `from` | required | Source chest/barrel `name`, or `"me"` for the ME system |
+| `to` | required | The machine or its input chest/tank. With `items` it must be an inventory computers can list |
+| `from` | required | Source chest/barrel/tank `name`, or `"me"` for the ME system |
 | `bridge` | `"auto"` | ME Bridge, only with `from = "me"` |
-| `items` | required | `{ ["id"] = keep, ... }`: keep up to that many in `to`. `{ "id", ... }`: as many as `to` takes. `*` wildcards only with a chest source |
+| `items` | `items` or `fluids` | `{ ["id"] = keep, ... }`: keep up to that many in `to`. `{ "id", ... }`: as many as `to` takes. `*` wildcards only with a chest source |
+| `fluids` | `items` or `fluids` | `{ ["id"] = mB, ... }`: keep up to that many mB in `to`. `{ "id", ... }`: as much as `to` takes. Exact ids only |
 | `to_slot` | any slot | Only put items into this slot of `to` |
-| `limit` | none | Most of each item per report |
+| `limit` | none | Most of each item (or mB of each fluid) per report |
 
-Counters: `use:item:<id>`. Gauge: `fed`. Flags: `feed_empty` (an item ran out in `to` and in the
-source), `feed_blocked` (below its keep amount, the source has it, nothing went in), `me_offline`.
+Fluids:
+- From `"me"` the ME Bridge puts the fluid in itself, so `to` can be a Mekanism machine.
+- From a tank, CC moves it (like `fluid_transfer`), so neither end may be Mekanism.
+- A keep amount needs `to` to show its level (`tanks()`). Mekanism machines don't: list the fluid
+  without an amount (`fluids = { "minecraft:lava" }`) and it is filled as far as the machine takes.
+- Each report keeps asking (up to 32 times per fluid) while something still moves, so a per-call
+  cap on either side doesn't slow it down.
+
+Counters: `use:item:<id>`, `use:fluid:<id>`. Gauges: `fed` (items), `fed_mb` (fluid). Flags:
+`feed_empty` (an input ran out in `to` and in the source), `feed_blocked` (below its keep amount,
+the source has it, nothing went in), `me_offline`.
 
 ## Switches
 
@@ -212,6 +227,15 @@ else (shown and graphed only).
 
 Gauges with meaning to the hub: `energy`, `energy_max` (energy bar; stored power for the power group),
 `fe_in_rate` (top consumers).
+
+Rates are shown two ways, items and mB per minute and FE per tick:
+- **now**: over the last report (5 s). Use it to see at once whether a change did anything.
+- **avg**: smoothed over about 2 minutes on the hub (about 1 minute on a factory's own screen).
+  Alerts and the tile values use this one.
+
+The dashboard detail and group pages have `now`, `avg` and `last hour` columns; `avg` is dropped
+when the page is narrow. The pocket and the factory screen show the average in grey and "now" in
+white at the right edge, with the average left out when there is no room.
 
 | Flag | Severity |
 |---|---|

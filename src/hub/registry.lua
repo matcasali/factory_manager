@@ -216,6 +216,8 @@ local function ingest(rec, counters, gen, now, label, onOut)
       if dt and dt > 0 then
         local inst = d / dt * 60
         rec.rate[key] = (rec.rate[key] or inst) + alpha * (inst - (rec.rate[key] or inst))
+        rec.inst = rec.inst or {}
+        rec.inst[key] = inst -- over the last report only, to see a change at once
       end
     end
   end
@@ -287,7 +289,8 @@ end
 -- For each counter key a group's figure is either what is measured for the group
 -- itself (sensors with group = path), or else the sum of everything below it.
 -- Returns path -> node { path, parent, depth, mods = {labels}, kids = {paths},
---   n, run, idle, off, bad, warn, rate = {key = per min}, hour = {key = n},
+--   n, run, idle, off, bad, warn, rate = {key = per min}, inst = {key = per min, last
+--   report}, hour = {key = n},
 --   own = {key = true}, gauges = {key = v}, prim }.
 function R.groupTree(now)
   local nodes = {}
@@ -297,7 +300,7 @@ function R.groupTree(now)
     local parent = path:match("^(.*)/[^/]+$") or (path ~= "" and "" or nil)
     if parent == "" then parent = nil end
     nd = { path = path, parent = parent, depth = select(2, path:gsub("/", "")), mods = {}, kids = {},
-      n = 0, run = 0, idle = 0, off = 0, bad = 0, warn = 0, rate = {}, hour = {}, own = {}, gauges = {} }
+      n = 0, run = 0, idle = 0, off = 0, bad = 0, warn = 0, rate = {}, inst = {}, hour = {}, own = {}, gauges = {} }
     nodes[path] = nd
     if parent then table.insert(node(parent).kids, path) end
     return nd
@@ -316,8 +319,9 @@ function R.groupTree(now)
   end)
   for _, path in ipairs(order) do
     local nd = nodes[path]
-    local sumR, sumH = {}, {}
+    local sumR, sumH, sumI = {}, {}, {}
     local function addR(k, v) if v and v > 0 then sumR[k] = (sumR[k] or 0) + v end end
+    local function addI(k, v) if v then sumI[k] = (sumI[k] or 0) + v end end
     local function addH(k, v) if v and v > 0 then sumH[k] = (sumH[k] or 0) + v end end
     for _, label in ipairs(nd.mods) do
       local m = H.modules[label]
@@ -330,22 +334,29 @@ function R.groupTree(now)
       if st == "offline" or st == "fault" or sev >= 2 then nd.bad = nd.bad + 1
       elseif st == "stale" or sev == 1 then nd.warn = nd.warn + 1 end
       for k in pairs(m.hist) do addH(k, R.hourTotal(m, k)) end
-      if st ~= "offline" then for k, v in pairs(m.rate) do addR(k, v) end end
+      if st ~= "offline" then
+        for k, v in pairs(m.rate) do addR(k, v) end
+        for k, v in pairs(m.inst or {}) do addI(k, v) end
+      end
     end
     for _, kp in ipairs(nd.kids) do
       local kd = nodes[kp]
       for _, f in ipairs({ "n", "run", "idle", "off", "bad", "warn" }) do nd[f] = nd[f] + kd[f] end
       for k, v in pairs(kd.rate) do addR(k, v) end
+      for k, v in pairs(kd.inst) do addI(k, v) end
       for k, v in pairs(kd.hour) do addH(k, v) end
     end
     -- measured for the group itself: replaces the sum for that key
-    local ownR, ownH = {}, {}
+    local ownR, ownH, ownI = {}, {}, {}
     for _, r in pairs(H.gsrc[path] or {}) do
       local fresh = now - (r.lastSeen or 0) < 60000
       for k in pairs(r.hist) do
         nd.own[k] = true
         ownH[k] = (ownH[k] or 0) + R.hourTotal(r, k)
-        if fresh then ownR[k] = (ownR[k] or 0) + (r.rate[k] or 0) end
+        if fresh then
+          ownR[k] = (ownR[k] or 0) + (r.rate[k] or 0)
+          ownI[k] = (ownI[k] or 0) + ((r.inst or {})[k] or 0)
+        end
       end
       if fresh then
         for k, v in pairs(r.gauges or {}) do
@@ -353,8 +364,8 @@ function R.groupTree(now)
         end
       end
     end
-    for k in pairs(nd.own) do sumR[k], sumH[k] = ownR[k], ownH[k] end
-    nd.rate, nd.hour = sumR, sumH
+    for k in pairs(nd.own) do sumR[k], sumH[k], sumI[k] = ownR[k], ownH[k], ownI[k] end
+    nd.rate, nd.hour, nd.inst = sumR, sumH, sumI
     table.sort(nd.mods)
     table.sort(nd.kids)
     -- main output: busiest output over the hour, else power

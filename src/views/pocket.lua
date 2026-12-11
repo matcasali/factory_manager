@@ -10,6 +10,22 @@ local C = UI.C
 local V = {}
 local S = { scroll = 0, detail = nil, gdetail = nil, gstack = {}, collapsed = {}, onlyProblems = false, toast = nil, rows = 0 }
 
+
+-- One rate line: name, then the last-report rate ("now") at the right edge, with the
+-- ~2 min average in grey before it when there is room. x has r (avg) and i (now).
+local function rateLine(cv, w, y, k, x, nameCol, valCol)
+  local now = (x.i or {})[k]
+  local nowTxt = util.fmtRate(k, now or (x.r or {})[k])
+  local avgTxt = now and util.fmtRate(k, (x.r or {})[k]) or ""
+  local name = util.shortKey(k)
+  local room = w - #nowTxt - 1
+  if avgTxt ~= "" and room - #avgTxt - 1 >= math.min(#name, 6) then
+    cv:writeR(w - #nowTxt - 1, y, avgTxt, C.dim)
+    room = room - #avgTxt - 1
+  end
+  cv:write(1, y, util.trunc(name, room - 1), nameCol)
+  cv:writeR(w, y, nowTxt, valCol)
+end
 local function problem(m)
   return (m.sev or 0) > 0 or m.st == "offline" or m.st == "fault" or m.st == "stale"
 end
@@ -129,8 +145,7 @@ local function drawDetail(cv, client, w, h)
   y = y + 3
   for _, k in ipairs(util.sortedKeys(m.r or {}, function(a, b) return m.r[a] > m.r[b] end)) do
     if y > h - 4 then break end
-    cv:write(1, y, util.trunc(util.shortKey(k), w - 8), C.dim)
-    cv:writeR(w, y, util.fmtRate(k, m.r[k]), C.text)
+    rateLine(cv, w, y, k, m, C.dim, C.text)
     y = y + 1
   end
   local g = m.ga or {}
@@ -173,8 +188,7 @@ local function drawGroup(cv, client, w, h)
   local r = g.r or {}
   for _, k in ipairs(util.sortedKeys(r, function(a, b) return r[a] > r[b] end)) do
     if y > h - 2 then break end
-    cv:write(1, y, util.trunc(util.shortKey(k), w - 10), own[k] and C.info or C.dim)
-    cv:writeR(w, y, util.fmtRate(k, r[k]), own[k] and C.info or C.text)
+    rateLine(cv, w, y, k, g, own[k] and C.info or C.dim, own[k] and C.info or C.text)
     y = y + 1
   end
   y = y + 1
