@@ -120,8 +120,25 @@ a Mekanism tank.
 | `fluids` | all fluids found | List of fluid ids (exact) |
 | `limit` | as much as fits | Most mB per fluid per report |
 | `counter` | `"fluid:<id>"` | Counter key |
+| `used` | `false` | `true`: count it as usage (`use:fluid:<id>`), for fluid fed into a machine |
 
 Gauges: `fluid_moved`, `source_mb`. Flag: `transfer_blocked`.
+
+### `feeder`
+Keeps a factory's input stocked and counts what it puts in as usage (`use:item:<id>`). Feeds nothing
+while the factory is switched off.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `to` | required | The machine or its input chest; must be an inventory computers can list |
+| `from` | required | Source chest/barrel `name`, or `"me"` for the ME system |
+| `bridge` | `"auto"` | ME Bridge, only with `from = "me"` |
+| `items` | required | `{ ["id"] = keep, ... }`: keep up to that many in `to`. `{ "id", ... }`: as many as `to` takes. `*` wildcards only with a chest source |
+| `to_slot` | any slot | Only put items into this slot of `to` |
+| `limit` | none | Most of each item per report |
+
+Counters: `use:item:<id>`. Gauge: `fed`. Flags: `feed_empty` (an item ran out in `to` and in the
+source), `feed_blocked` (below its keep amount, the source has it, nothing went in), `me_offline`.
 
 ## Switches
 
@@ -188,7 +205,8 @@ switch = false                                                             -- mo
 ## Keys and flags
 
 Counter key prefixes: `item:`, `fluid:`, `chem:` (outputs: used by stock rules and health checks),
-`fe:` (shown as FE/t), anything else (shown and graphed only).
+`use:` + one of those (usage, shown as "used ..."; never an output), `fe:` (shown as FE/t), anything
+else (shown and graphed only).
 
 Gauges with meaning to the hub: `energy`, `energy_max` (energy bar; stored power for the power group),
 `fe_in_rate` (top consumers).
@@ -196,7 +214,7 @@ Gauges with meaning to the hub: `energy`, `energy_max` (energy bar; stored power
 | Flag | Severity |
 |---|---|
 | `missing:<name>`, `error:<name>`, `driver:<name>`, `switch_mismatch`, `still_running` | fault |
-| `output_full`, `no_input`, `no_power`, `export_blocked`, `me_offline`, `me_error`, `cannot_switch`, `transfer_blocked`, any other | warning |
+| `output_full`, `no_input`, `no_power`, `export_blocked`, `me_offline`, `me_error`, `cannot_switch`, `transfer_blocked`, `feed_empty`, `feed_blocked`, any other | warning |
 
 ## Groups
 

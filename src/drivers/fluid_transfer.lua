@@ -10,6 +10,8 @@
 --   fluids  = nil | { "id", ... }   only these fluids (default: whatever is in `from`)
 --   limit   = nil | mB        most to move per fluid per report (default: as much as fits)
 --   counter = nil | key       counter key (default "fluid:<fluid id>")
+--   used    = false           true: count it as the factory's usage (use:fluid:<id>),
+--                             for fluid fed into a machine
 --
 -- Gauges: fluid_moved (mB moved this report), source_mb (mB left in `from`).
 -- Flags: transfer_blocked when `from` has fluid but nothing moved (destination full or
@@ -30,7 +32,7 @@ function D.init(cfg, ctx)
   local mover = fluids.new(cfg.from, cfg.to)
   local route = fluids.route(mover)
   ctx.debug("fluid_transfer", cfg.from, "->", cfg.to, "via", route)
-  return { mover = mover, from = cfg.from, to = cfg.to, fluids = cfg.fluids, limit = cfg.limit, counter = cfg.counter,
+  return { mover = mover, from = cfg.from, to = cfg.to, fluids = cfg.fluids, limit = cfg.limit, counter = cfg.counter, used = cfg.used,
     uses = { cfg.from, cfg.to } }
 end
 
@@ -53,7 +55,7 @@ function D.read(st, rep, ctx)
         if not peripheral.isPresent(st.to) then ctx.flag(rep, "missing:" .. st.to) end
         ctx.debug("fluid_transfer", name, err)
       elseif n > 0 then
-        ctx.add(st.counter or ("fluid:" .. name), n)
+        ctx.add(st.counter or ((st.used and "use:fluid:" or "fluid:") .. name), n)
         moved = moved + n
       end
     end

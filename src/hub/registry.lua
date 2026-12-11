@@ -405,7 +405,8 @@ end
 
 local FLAG_TEXT = {
   output_full = "output buffer full", export_blocked = "ME is not accepting output",
-  no_power = "out of power", no_input = "input empty", me_offline = "ME bridge offline",
+  no_power = "out of power", no_input = "input empty",
+  feed_empty = "out of an input item", feed_blocked = "input is not taking items", me_offline = "ME bridge offline",
   me_error = "ME import errors", cannot_switch = "no switch configured, cannot turn off",
   switch_mismatch = "switch did not take the desired state", still_running = "still producing while switched off",
   transfer_blocked = "destination tank is not accepting fluid",

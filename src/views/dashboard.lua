@@ -549,8 +549,9 @@ local function outputsDoc(m, w)
   for k in pairs(m.r or {}) do keys[k] = true end
   if not next(keys) then d:text("nothing counted yet", C.dim) end
   for _, k in ipairs(util.sortedKeys(keys)) do
-    d:row({ { "t", 1, util.trunc(util.shortKey(k), nameW - 1), C.text },
-      { "r", nameW + 10, util.fmtRate(k, (m.r or {})[k]), C.text },
+    local col = k:find("^use:") and C.orange or C.text
+    d:row({ { "t", 1, util.trunc(util.shortKey(k), nameW - 1), col },
+      { "r", nameW + 10, util.fmtRate(k, (m.r or {})[k]), col },
       { "r", -1, util.fmt((m.h or {})[k] or 0), C.dim } })
   end
   return d
@@ -660,8 +661,9 @@ local function totalsDoc(g, w)
   for _, k in ipairs(util.sortedKeys(keys)) do
     local own = isOwn(g, k)
     anyOwn = anyOwn or own
-    d:row({ { "t", 1, util.trunc(util.shortKey(k), nameW - 1), own and C.info or C.text },
-      { "r", nameW + 10, util.fmtRate(k, (g.r or {})[k]), own and C.info or C.text },
+    local col = own and C.info or (k:find("^use:") and C.orange or C.text)
+    d:row({ { "t", 1, util.trunc(util.shortKey(k), nameW - 1), col },
+      { "r", nameW + 10, util.fmtRate(k, (g.r or {})[k]), col },
       { "r", -1, util.fmt((g.h or {})[k] or 0), C.dim } })
   end
   if anyOwn then d:text("blue: measured for the whole group", C.dim) end

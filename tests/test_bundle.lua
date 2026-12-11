@@ -332,6 +332,96 @@ check(sm and sm.counters["fluid:industrialforegoing:sludge"] == 16000 and MEK.am
 local alerts = table.concat(sm and Rs.alertTexts(sm) or {}, " / ")
 check(alerts == "", "no alerts on the sludge computer (" .. alerts .. ")")
 
+print("== feeder: keeps inputs stocked and counts usage")
+hub.files["fm/code/profiles/test/feed.lua"] = [[
+return { extends = "default", discover = false, switch = false,
+  sensors = { coal = { driver = "feeder", from = "minecraft:chest_1", to = "furnace_0", items = { ["minecraft:coal"] = 16 } },
+              ore = { driver = "feeder", from = "me", to = "furnace_0", items = { ["minecraft:iron_ore"] = 8 }, bridge = "me_bridge_8" },
+              water = { driver = "fluid_transfer", from = "tank_w", to = "boiler_0", used = true } } }
+]]
+SIM.boot(hub)
+local FURN, CHEST, MEI = {}, { [1] = { name = "minecraft:coal", count = 64 }, [2] = { name = "minecraft:coal", count = 10 } }, { ["minecraft:iron_ore"] = 20 }
+local function listOf(t) local o = {} for s, v in pairs(t) do if v.count > 0 then o[s] = { name = v.name, count = v.count } end end return o end
+local function putIn(name, n)
+  for _, v in pairs(FURN) do if v.name == name then v.count = v.count + n; return n end end
+  FURN[#FURN + 1] = { name = name, count = n }
+  return n
+end
+local chest1 = { types = { "minecraft:chest", "inventory" }, methods = {
+  list = function() return listOf(CHEST) end, size = function() return 27 end,
+  pushItems = function(to, slot, n)
+    local s = CHEST[slot]
+    if to ~= "furnace_0" or not s then return 0 end
+    n = math.min(n or s.count, s.count)
+    s.count = s.count - n
+    return putIn(s.name, n)
+  end } }
+local furnace = { types = { "minecraft:furnace", "inventory" }, methods = {
+  list = function() return listOf(FURN) end, size = function() return 3 end,
+  pushItems = function() return 0 end, pullItems = function() return 0 end } }
+local exports = 0
+local itemBridge = { types = { "me_bridge" }, methods = {
+  isOnline = function() return true end, getCraftingCPUs = function() return {} end, getCells = function() return {} end,
+  getItem = function(f) return MEI[f.name] and { name = f.name, count = MEI[f.name] } or nil end,
+  exportItem = function(target, f)
+    exports = exports + 1
+    if target ~= "furnace_0" then return 0 end
+    local n = math.min(f.count or 64, MEI[f.name] or 0)
+    MEI[f.name] = (MEI[f.name] or 0) - n
+    return n > 0 and putIn(f.name, n) or 0
+  end } }
+local W = { src = 5000, dst = 0 }
+local waterTank = { types = { "fluid_storage" }, methods = {
+  tanks = function() return { { name = "minecraft:water", amount = W.src } } end,
+  pushFluid = function(to, limit)
+    local n = math.min(W.src, 1000); W.src = W.src - n; W.dst = W.dst + n; return n
+  end } }
+local boiler = { types = { "fluid_storage" }, methods = { tanks = function() return { { name = "minecraft:water", amount = W.dst } } end } }
+local fdc = SIM.computer(73, "test/feed", { program = "disk/install.lua" })
+for k, v in pairs(hub.files) do if k:sub(1, 5) == "disk/" then fdc.files[k] = v end end
+fdc.args, fdc.nextProgram = { "agent" }, "/startup.lua"
+fdc.peripherals = { back = modem(), ["minecraft:chest_1"] = chest1, furnace_0 = furnace, me_bridge_8 = itemBridge,
+  tank_w = waterTank, boiler_0 = boiler }
+SIM.boot(fdc)
+SIM.run(30)
+local function inFurn(name) for _, v in pairs(FURN) do if v.name == name then return v.count end end return 0 end
+local Rf = SIM.mod(hub, "hub.registry")
+local fm = Rf.get("test/feed")
+check(inFurn("minecraft:coal") == 16 and inFurn("minecraft:iron_ore") == 8, "feeder fills up to the keep amounts ("
+  .. inFurn("minecraft:coal") .. " coal, " .. inFurn("minecraft:iron_ore") .. " ore)")
+-- the furnace burns some
+for _, v in pairs(FURN) do v.count = v.name == "minecraft:coal" and 6 or 5 end
+SIM.run(15)
+fm = Rf.get("test/feed")
+local fc = fm and fm.counters or {}
+check(fc["use:item:minecraft:coal"] == 26 and fc["use:item:minecraft:iron_ore"] == 11 and inFurn("minecraft:coal") == 16,
+  "usage counted from a chest and from ME (" .. tostring(fc["use:item:minecraft:coal"]) .. ", " .. tostring(fc["use:item:minecraft:iron_ore"]) .. ")")
+check(fc["use:fluid:minecraft:water"] == 5000 and not fc["fluid:minecraft:water"], "fluid_transfer used = true counts water as usage")
+check(Rf.primary(fm) == nil or not Rf.primary(fm):find("^use:"), "usage is never a factory's main output")
+local U = SIM.mod(hub, "lib.util")
+check(U.shortKey("use:item:minecraft:coal") == "used coal" and U.shortKey("use:fluid:minecraft:water") == "used water (mB)", "usage keys read as 'used ...'")
+local tnode = Rf.groupTree(U.now())["test"]
+local fh = Rf.hourTotal(fm, "use:item:minecraft:coal")
+check(fh > 0 and tnode and tnode.hour["use:item:minecraft:coal"] == fh,
+  "group adds up usage (" .. tostring(tnode and tnode.hour["use:item:minecraft:coal"]) .. " vs " .. fh .. ")")
+-- chest runs dry and the furnace burns everything
+CHEST[1].count, CHEST[2].count = 0, 0
+for _, v in pairs(FURN) do if v.name == "minecraft:coal" then v.count = 0 end end
+SIM.run(15)
+fm = Rf.get("test/feed")
+local falerts = table.concat(fm and Rf.alertTexts(fm) or {}, " / ")
+check(falerts:find("out of an input item", 1, true) ~= nil, "out of an input item is an alert (" .. falerts .. ")")
+-- switched off: nothing is fed
+SIM.mod(hub, "hub.commands").exec("modules test/feed off", { src = "terminal" })
+SIM.run(15)
+for _, v in pairs(FURN) do if v.name == "minecraft:iron_ore" then v.count = 0 end end
+local before = exports
+SIM.run(15)
+check(exports == before and inFurn("minecraft:iron_ore") == 0, "nothing is fed while the factory is off")
+fm = Rf.get("test/feed")
+check(not (fm.flags and table.concat(fm.flags, " "):find("still_running")), "feeder does not trip still_running")
+SIM.mod(hub, "hub.commands").exec("modules test/feed on", { src = "terminal" })
+
 print("== nested groups on the pocket and the dashboard")
 SIM.run(70) -- a minute tick sends group graphs
 local pd = pocket.native.dump()

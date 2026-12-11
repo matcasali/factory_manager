@@ -75,6 +75,7 @@ local ctx = {
   gaugeMax = function(rep, key, v) rep.gauges[key] = math.max(rep.gauges[key] or v, v) end,
   flag = function(rep, name) rep.flags[name] = true end,
   active = function(rep) rep.active = true end,
+  isOn = function() return desired end, -- the factory is meant to be on
 }
 
 local function rebuild()

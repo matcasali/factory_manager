@@ -190,11 +190,13 @@ function M.fmtDur(s)
   return ("%dd%02dh"):format(math.floor(s / 86400), math.floor(s % 86400 / 3600))
 end
 
--- "item:minecraft:iron_ingot" -> "iron_ingot"; "fe:in" -> "FE in"
+-- "item:minecraft:iron_ingot" -> "iron_ingot"; "fe:in" -> "FE in";
+-- "use:item:minecraft:coal" -> "used coal"
 function M.shortKey(key)
   local kind, rest = key:match("^(%w+):(.*)$")
   if not kind then return key end
   if kind == "fe" then return "FE " .. rest end
+  if kind == "use" then return "used " .. M.shortKey(rest) end
   local name = rest:match(":([^:]+)$") or rest
   if kind == "fluid" then return name .. " (mB)" end
   if kind == "chem" then return name .. " (chem)" end

@@ -308,6 +308,18 @@ return {
 sensors = { ore_in = { driver = "inventory_buffer", target = "minecraft:chest_0", role = "input" } },
 ```
 
+**Track what a factory uses** (feed its input and count it):
+```lua
+sensors = {
+  coal  = { driver = "feeder", from = "minecraft:chest_1", to = "minecraft:furnace_0", items = { ["minecraft:coal"] = 16 } },
+  ore   = { driver = "feeder", from = "me", to = "minecraft:furnace_0", items = { ["minecraft:iron_ore"] = 32 } },
+  water = { driver = "fluid_transfer", from = "create:fluid_tank_0", to = "boiler_0", used = true },
+},
+```
+Usage shows as "used coal", "used water (mB)" next to the outputs (orange on the dashboard), with
+rates and hour totals, and adds up per group like everything else. Pipes or hoppers must not also
+fill that input, or what they bring in won't be counted.
+
 **Fluid output into ME and tank level:**
 ```lua
 sensors = {
@@ -585,7 +597,8 @@ shows how to test a driver against a mock block.
 | `energy_storage` | sensor | Energy stored in a cell or machine; `no_power` when nearly empty | see file |
 | `inventory_buffer` | sensor | Fill level of a chest; `output_full` / `no_input`; optional counting | `target`, `role`, `count` |
 | `tank_level` | sensor | Fill level of a tank; `output_full` / `no_input` | `tank`, `fluid`, `capacity`, `role`, `low`, `high` |
-| `fluid_transfer` | sensor | Moves fluid from one tank to another (e.g. XP buffer to an ender tank) and counts it; `transfer_blocked` when nothing fits | `from`, `to`, `fluids`, `limit`, `counter` (pushes or pulls, whichever works; not Mekanism tanks, which computers can only read) |
+| `fluid_transfer` | sensor | Moves fluid from one tank to another (e.g. XP buffer to an ender tank) and counts it; `transfer_blocked` when nothing fits | `from`, `to`, `fluids`, `limit`, `counter`, `used` (pushes or pulls, whichever works; not Mekanism tanks, which computers can only read) |
+| `feeder` | sensor | Keeps a factory's input stocked from a chest or ME and counts it as usage (`use:item:<id>`); pauses while the factory is off | `to`, `from` (`"me"` for ME), `items`, `bridge`, `to_slot`, `limit` |
 | `redstone` | switch | Redstone from computer sides or a Redstone Relay | `relay`, `sides`, `signal_when`, `strength` |
 | `power_gate` | switch | Energy Detector limit set to 0 when off | `detector`, `on_limit` |
 | `mek_redstone_mode` | switch | Mekanism redstone mode (DISABLED = on, HIGH = off) | `machines`, `on_mode`, `off_mode` |
