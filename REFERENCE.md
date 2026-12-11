@@ -107,15 +107,18 @@ Fill level of a fluid tank (CC `fluid_storage`).
 | `gauge` | `"tank_fill"` | Gauge name (fraction with `capacity`, else mB) |
 
 ### `fluid_transfer`
-Moves fluid from one tank to another and counts it (e.g. XP buffer to an ender tank).
+Moves fluid from one tank to another and counts it (e.g. XP buffer to an ender tank). Any tanks
+(CC `fluid_storage`, Mekanism tanks, machines): it finds a way by itself, in this order: the source
+pushes, the destination pulls, or through the ME Bridge when neither can.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `from` | required | Source tank `name` (must have `pushFluid`: CC `fluid_storage`, not a Mekanism tank) |
+| `from` | required | Source tank `name` |
 | `to` | required | Destination tank `name` |
 | `fluids` | all fluids found | List of fluid ids (exact) |
 | `limit` | as much as fits | Most mB per fluid per report |
 | `counter` | `"fluid:<id>"` | Counter key |
+| `bridge` | `"auto"` | ME Bridge, only used when neither tank can push or pull |
 
 Gauges: `fluid_moved`, `source_mb`. Flag: `transfer_blocked`.
 

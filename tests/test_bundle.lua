@@ -139,6 +139,60 @@ SIM.run(10)
 trOut = table.concat(tr.out, "\n")
 check(trOut:find("counter fluid:mob:xp = 1.50k", 1, true) and trOut:find("gauge   fluid_moved = 500"), "try tool runs fluid_transfer with a limit")
 
+print("== fluid_transfer picks its own route")
+-- Mekanism-style tanks: own peripheral, getStored/getCapacity, no push/pull
+local function mekTankOf(st, cap)
+  return { types = { "advancedFluidTank" }, methods = {
+    getStored = function() return { name = st.amount > 0 and st.name or "minecraft:empty", amount = st.amount } end,
+    getCapacity = function() return cap end } }
+end
+local SRC, DST = { name = "mob:xp", amount = 4000 }, { name = "mob:xp", amount = 0 }
+local pulled = {}
+local enderPull = { types = { "fluid_storage" }, methods = {
+  tanks = function() return { { name = "mob:xp", amount = DST.amount } } end,
+  pullFluid = function(from, limit, name)
+    if from ~= "advancedFluidTank_0" then error("no such source " .. tostring(from)) end
+    local n = math.min(SRC.amount, limit or math.huge, 16000 - DST.amount)
+    SRC.amount, DST.amount = SRC.amount - n, DST.amount + n
+    pulled[#pulled + 1] = n
+    return n
+  end } }
+tr.args = { "fluid_transfer", "from=advancedFluidTank_0", "to=ender_9" }
+tr.peripherals = { advancedFluidTank_0 = mekTankOf(SRC, 64000), ender_9 = enderPull }
+tr.out = {}
+SIM.boot(tr)
+SIM.run(10)
+trOut = table.concat(tr.out, "\n")
+check(trOut:find("counter fluid:mob:xp = 4.00k", 1, true) and SRC.amount == 0 and DST.amount == 4000 and #pulled > 0,
+  "Mekanism tank -> ender tank: the ender tank pulls (" .. trOut:gsub("\n", " | "):sub(1, 200) .. ")")
+
+local A, B = { name = "mob:xp", amount = 2500 }, { name = "mob:xp", amount = 0 }
+local viaME = 0
+local bridgeF = { types = { "me_bridge" }, methods = {
+  isOnline = function() return true end,
+  importFluid = function(target, f)
+    if target ~= "advancedFluidTank_1" or f.name ~= A.name then return 0 end
+    local n = math.min(A.amount, f.amount or math.huge); A.amount = A.amount - n; viaME = viaME + n; return n
+  end,
+  exportFluid = function(target, f)
+    if target ~= "advancedFluidTank_2" then return 0 end
+    local n = math.min(viaME, f.amount or math.huge); viaME = viaME - n; B.amount = B.amount + n; return n
+  end } }
+tr.args = { "fluid_transfer", "from=advancedFluidTank_1", "to=advancedFluidTank_2", "limit=1000" }
+tr.peripherals = { advancedFluidTank_1 = mekTankOf(A, 64000), advancedFluidTank_2 = mekTankOf(B, 64000), me_bridge_5 = bridgeF }
+tr.out = {}
+SIM.boot(tr)
+SIM.run(10)
+trOut = table.concat(tr.out, "\n")
+check(trOut:find("counter fluid:mob:xp = 2.50k", 1, true) and A.amount == 0 and B.amount == 2500 and viaME == 0,
+  "Mekanism tank -> Mekanism tank: goes through the ME Bridge (" .. trOut:gsub("\n", " | "):sub(1, 200) .. ")")
+tr.peripherals = { advancedFluidTank_1 = mekTankOf(A, 64000), advancedFluidTank_2 = mekTankOf(B, 64000) }
+tr.out = {}
+SIM.boot(tr)
+SIM.run(4)
+trOut = table.concat(tr.out, "\n")
+check(trOut:find("no ME Bridge", 1, true) ~= nil, "clear error when there is no way to move it")
+
 print("== two farms sharing one barrel: whitelist and blacklist")
 hub.files["fm/code/profiles/mob/blaze.lua"] = [[
 return { extends = "default", discover = false, switch = false,
