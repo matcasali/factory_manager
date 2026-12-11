@@ -286,6 +286,9 @@ SIM.run(240)
 print("  " .. table.concat(cmd("power"), "\n  "))
 check(iron.peripherals.energy_detector_0.d.limit == 2000 and mek.peripherals.enrichmentChamber_0.s.mode == "DISABLED", "everything restored after recovery")
 drain = 0
+local pw = table.concat(cmd("power"), " | ")
+check(pw:find("ME energy 3.0M / 4.0M FE", 1, true) and pw:find("ME use 680 FE/t", 1, true),
+  "ME power shown in FE, 2 FE per AE (" .. pw .. ")")
 
 print("== security")
 local captured

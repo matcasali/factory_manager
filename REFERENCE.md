@@ -69,10 +69,10 @@ FE flow through an Energy Detector, integrated into a counter.
 | Option | Default | Meaning |
 |---|---|---|
 | `detector` | `"auto"` | Energy Detector `name` |
-| `counter` | `"fe:in"` | Counter key (e.g. `"fe:out"` for a generator) |
+| `counter` | `"fe:out"` | Counter key (e.g. `"fe:in"` for a generator) |
 | `active` | `true` | Treat non-zero flow as activity |
 
-Gauge: `fe_in_rate` for `fe:in`, `fe_out_rate` for `fe:out` (`<counter>_rate`), in FE/t.
+Gauge: `fe_out_rate` for `fe:out`, `fe_in_rate` for `fe:in` (`<counter>_rate`), in FE/t.
 
 The detector only reports what went through in the previous tick, so the agent reads it every
 tick and averages over the report. A single reading per report misses loads that draw in bursts.
@@ -148,8 +148,9 @@ Keeps a factory's input stocked with items and/or fluids and counts what it puts
 Fluids:
 - From `"me"` the ME Bridge puts the fluid in itself, so `to` can be a Mekanism machine.
 - From a tank, CC moves it (like `fluid_transfer`), so neither end may be Mekanism.
-- A keep amount needs `to` to show its level (`tanks()`). Mekanism machines don't: list the fluid
-  without an amount (`fluids = { "minecraft:lava" }`) and it is filled as far as the machine takes.
+- A keep amount needs `to` to show its level: `tanks()`, or `getStored()` on a Mekanism tank.
+  Mekanism machines show neither: list the fluid without an amount (`fluids = { "minecraft:lava" }`)
+  and it is filled as far as the machine takes.
 - Each report keeps asking (up to 32 times per fluid) while something still moves, so a per-call
   cap on either side doesn't slow it down.
 
@@ -225,8 +226,12 @@ Counter key prefixes: `item:`, `fluid:`, `chem:` (outputs: used by stock rules a
 `use:` + one of those (usage, shown as "used ..."; never an output), `fe:` (shown as FE/t), anything
 else (shown and graphed only).
 
+FE keys are seen from the power network: `fe:in` is power put into it (generators), `fe:out` is power
+taken out of it (consumers, the `energy_detector` default). "Top consumers" and the group power
+figures use `fe:out`.
+
 Gauges with meaning to the hub: `energy`, `energy_max` (energy bar; stored power for the power group),
-`fe_in_rate` (top consumers).
+`fe_out_rate` (top consumers).
 
 Rates are shown two ways, items and mB per minute and FE per tick:
 - **now**: over the last report (5 s). Use it to see at once whether a change did anything.

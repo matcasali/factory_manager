@@ -105,10 +105,14 @@ directly.
 
 Anything that doesn't fit on a header row is left out. The POWER tab has all of it.
 
-**Tabs** (3 rows tall): FACTORIES (the tiles), POWER (stored power, trend, shedding, ME energy,
-top consumers), STOCK (each stock rule with a fill bar and MAKE / HOLD), EVENTS (newest first). Long
+**Tabs** (3 rows tall): FACTORIES (the tiles), POWER (stored power, trend, shedding, ME energy and
+ME power use, top consumers with the ME system as one of them), STOCK (each stock rule with a fill bar and MAKE / HOLD), EVENTS (newest first). Long
 lines wrap. When a list is longer than the screen, its bottom row turns into `< PREV  1/3  NEXT >`:
 tap the left or right half.
+
+ME power is shown in FE like everything else. The ME Bridge reports AE, and the hub multiplies
+it by `power.ae_to_fe` in `/fm/hub_settings.lua` (default 2, AE2's own rate: `PowerRatios.ForgeEnergy
+= 0.5` in `config/ae2/common.json` means 1 AE = 2 FE). Change it only if that config differs.
 
 **Group rows** (e.g. `[-] MOB  3/4 run  xp (mB) 1.2k/m  400 FE/t  [ ON ]`): one per label group.
 Labels `metals/iron_smelter` and `metals/gold_line` both fall under `METALS`. Groups nest: with

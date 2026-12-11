@@ -112,7 +112,7 @@ local function groupFigures(g)
     out[#out + 1] = { util.shortKey(p) .. " " .. util.fmtRate(p, (g.r or {})[p] or 0), C.text }
   end
   if g.fe and g.fe > 0 then
-    out[#out + 1] = { util.fmtRate("fe:in", g.fe), isOwn(g, "fe:in") and C.info or C.dim }
+    out[#out + 1] = { util.fmtRate("fe:out", g.fe), isOwn(g, "fe:out") and C.info or C.dim }
   end
   return out
 end
@@ -456,15 +456,16 @@ local function pageDoc(M, page, w)
     d:kv("Shedding", M.shed and M.shed.cutoff and ("priority <= " .. M.shed.cutoff .. " paused") or "none",
       M.shed and M.shed.cutoff and C.held or C.dim)
     local me = M.me or {}
-    if me.energy then d:kv("ME", util.fmt(me.energy) .. " / " .. util.fmt(me.energy_max) .. " AE", C.dim) end
-    if me.usage then d:kv("ME use", util.fmt(me.usage) .. " AE/t", C.dim) end
+    if me.energy then d:kv("ME", util.fmt(me.energy) .. " / " .. util.fmt(me.energy_max or 0) .. " FE", C.dim) end
+    if me.usage then d:kv("ME use", util.fmt(me.usage) .. " FE/t", C.text) end
     d:blank()
     d:title("Top consumers")
     local cons = {}
     for label, m in pairs(M.modules or {}) do
-      local r = (m.ga or {}).fe_in_rate
+      local r = (m.ga or {}).fe_out_rate
       if r and r > 0 then cons[#cons + 1] = { label, r } end
     end
+    if me.usage and me.usage > 0 then cons[#cons + 1] = { "ME system", me.usage } end
     table.sort(cons, function(a, b) return a[2] > b[2] end)
     if #cons == 0 then d:text("no factory reports FE use (add an energy detector)", C.dim) end
     for _, c in ipairs(cons) do
@@ -485,10 +486,10 @@ local function pageDoc(M, page, w)
       d:blank()
       d:title("By group")
       for _, r in ipairs(rows) do
-        local v = util.fmtRate("fe:in", r[3].fe)
+        local v = util.fmtRate("fe:out", r[3].fe)
         local ind = 1 + math.min(r[2], 4) * 2
         d:row({ { "t", ind, util.trunc(lastPart(r[1]), w - #v - ind - 1), C.text },
-          { "r", -1, v, isOwn(r[3], "fe:in") and C.info or C.dim },
+          { "r", -1, v, isOwn(r[3], "fe:out") and C.info or C.dim },
           { "tap", function() openGroup(r[1], false) end } })
       end
     end

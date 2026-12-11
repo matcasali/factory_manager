@@ -140,14 +140,19 @@ end
 
 -- Base-wide numbers from the hub's own bridge (cheap single calls, no item scans).
 -- Storage getter names vary between AP versions; whichever exist are used.
+-- The bridge gives AE2's own figures in AE (AP 0.8.2a passes IEnergyService
+-- getStoredPower / getMaxStoredPower / getAvgPowerUsage through unchanged, checked in
+-- the jar); they are kept here in FE, like every other power figure.
 function CT.meTick()
   local b = CT.bridge()
   H.me = {}
   if not b then return end
+  local k = tonumber(H.cfg.power and H.cfg.power.ae_to_fe) or 2
+  local function fe(v) return type(v) == "number" and v * k or nil end
   H.me.online = util.get(b, "isOnline")
-  H.me.energy = util.get(b, "getStoredEnergy")
-  H.me.energy_max = util.get(b, "getEnergyCapacity")
-  H.me.usage = util.get(b, "getEnergyUsage")
+  H.me.energy = fe(util.get(b, "getStoredEnergy"))
+  H.me.energy_max = fe(util.get(b, "getEnergyCapacity"))
+  H.me.usage = fe(util.get(b, "getEnergyUsage")) -- FE/t
   for _, pair in ipairs({ { "items_total", "getTotalItemStorage" }, { "items_used", "getUsedItemStorage" },
     { "fluids_total", "getTotalFluidStorage" }, { "fluids_used", "getUsedFluidStorage" } }) do
     if util.hasMethod(b, pair[2]) then H.me[pair[1]] = util.get(b, pair[2]) end

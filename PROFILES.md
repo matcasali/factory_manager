@@ -111,7 +111,7 @@ there is only one.
 ```lua
 sensors = {
   output = { driver = "me_import", from = "minecraft:barrel_0", items = { "minecraft:iron_ingot" } },
-  power  = { driver = "energy_detector", detector = "energy_detector_0", counter = "fe:in" },
+  power  = { driver = "energy_detector", detector = "energy_detector_0", counter = "fe:out" },
   water  = { driver = "tank_level", tank = "mekanism:basic_fluid_tank_0", capacity = 32000, role = "input" },
 },
 ```
@@ -125,7 +125,7 @@ you didn't name. It goes through each peripheral on the network and the first ma
 | Found | Becomes |
 |---|---|
 | Inventory matching `discover_buffers` (default `{ "barrel" }`), if an ME Bridge is present | `me_import` (counts and empties it into ME) |
-| Energy Detector | `energy_detector` (counter `fe:in`) |
+| Energy Detector | `energy_detector` (counter `fe:out`) |
 | Anything with `getEnergy` / `getEnergyCapacity` | `energy_storage` |
 | Inventory matching `discover_inventories` (default `{ "chest" }`) | `inventory_buffer` (fill level only) |
 
@@ -216,9 +216,9 @@ Examples:
 -- energy per item, and a warning when power flows but nothing comes out
 collect = function(ctx, report)
   local ingots = report.counters["item:minecraft:iron_ingot"] or 0
-  local fe = report.counters["fe:in"] or 0
+  local fe = report.counters["fe:out"] or 0
   if ingots > 0 then report.gauges.fe_per_ingot = fe / ingots end
-  if report.desired and (report.gauges.fe_in_rate or 0) > 0 and not report.active_recent then
+  if report.desired and (report.gauges.fe_out_rate or 0) > 0 and not report.active_recent then
     report.flags.no_output_with_power = true
   end
 end,
@@ -339,7 +339,7 @@ return {
   extends = "default",
   switch = false,
   priority = 100,
-  sensors = { gen = { driver = "energy_detector", detector = "energy_detector_0", counter = "fe:out" } },
+  sensors = { gen = { driver = "energy_detector", detector = "energy_detector_0", counter = "fe:in" } },
 }
 ```
 
@@ -412,7 +412,7 @@ When the agent calls these functions:
 
 | Call | Use it for |
 |---|---|
-| `ctx.add(key, n)` | Add `n` to a **counter**: totals that only go up, saved on disk, and turned into rates by the hub. Keys are `kind:name`: `item:minecraft:iron_ingot`, `fluid:minecraft:water` (mB), `chem:mekanism:hydrogen`, `fe:in` / `fe:out`, or your own |
+| `ctx.add(key, n)` | Add `n` to a **counter**: totals that only go up, saved on disk, and turned into rates by the hub. Keys are `kind:name`: `item:minecraft:iron_ingot`, `fluid:minecraft:water` (mB), `chem:mekanism:hydrogen`, `fe:out` / `fe:in`, or your own |
 | `ctx.gauge(rep, key, v)` | A **current value**, summed if several drivers report the same key (e.g. `energy`) |
 | `ctx.gaugeMax(rep, key, v)` | A current value, keeping the largest (e.g. `buffer_fill`) |
 | `ctx.flag(rep, name)` | A **problem**. See the severity rules in 1.7 |
@@ -424,7 +424,7 @@ When the agent calls these functions:
 Gauges with special meaning:
 - `energy` and `energy_max` draw the energy bar. For agents in the power group, they're also summed
   into stored power, which drives load shedding.
-- `fe_in_rate` puts the factory in the "Top consumers" list.
+- `fe_out_rate` puts the factory in the "Top consumers" list.
 
 Counters must **only go up**. Never call `ctx.add` with a total the block reports (e.g. "items
 crafted so far"): add the difference since the last read, the way `energy_detector` integrates a rate.
@@ -597,7 +597,7 @@ shows how to test a driver against a mock block.
 | Driver | Kind | Reads / does | Main options |
 |---|---|---|---|
 | `me_import` | sensor | Empties an output buffer into ME through the factory's ME Bridge, counting every item (and fluid / chemical) moved | `from`, `items`, `exclude` (both accept `*` wildcards), `bridge`, `fluid_from`, `fluids`, `chem_from`, `chemicals` |
-| `energy_detector` | sensor | FE flow through an Energy Detector, counted as `fe:in` | `detector`, `counter`, `active` |
+| `energy_detector` | sensor | FE flow through an Energy Detector, counted as `fe:out` | `detector`, `counter`, `active` |
 | `energy_storage` | sensor | Energy stored in a cell or machine; `no_power` when nearly empty | see file |
 | `inventory_buffer` | sensor | Fill level of a chest; `output_full` / `no_input`; optional counting | `target`, `role`, `count` |
 | `tank_level` | sensor | Fill level of a tank; `output_full` / `no_input` | `tank`, `fluid`, `capacity`, `role`, `low`, `high` |

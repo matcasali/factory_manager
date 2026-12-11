@@ -10,8 +10,10 @@ return {
   offline_after = 12,      -- missed reports before "offline"
 
   -- Stored power for the header and load shedding: the sum of energy/energy_max
-  -- gauges of online modules in this label group (e.g. "power/cells_main").
-  power = { group = "power", use_me = false },
+  -- gauges of online modules in this label group (e.g. "power/cells_main"), or the ME
+  -- system's own store with use_me = true. ae_to_fe: FE per AE, used to show ME power
+  -- in FE (AE2 default: 2, from PowerRatios.ForgeEnergy = 0.5 in config/ae2/common.json).
+  power = { group = "power", use_me = false, ae_to_fe = 2 },
 
   -- Load shedding: below `low` (fraction of stored power) shed one priority tier
   -- every `step` seconds, lowest priority first; above `high`, restore one tier

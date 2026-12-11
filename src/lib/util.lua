@@ -190,7 +190,7 @@ function M.fmtDur(s)
   return ("%dd%02dh"):format(math.floor(s / 86400), math.floor(s % 86400 / 3600))
 end
 
--- "item:minecraft:iron_ingot" -> "iron_ingot"; "fe:in" -> "FE in";
+-- "item:minecraft:iron_ingot" -> "iron_ingot"; "fe:out" -> "FE out";
 -- "use:item:minecraft:coal" -> "used coal"
 function M.shortKey(key)
   local kind, rest = key:match("^(%w+):(.*)$")

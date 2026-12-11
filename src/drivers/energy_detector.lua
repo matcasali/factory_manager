@@ -3,7 +3,8 @@
 --
 -- Config:
 --   detector = "auto" | name
---   counter  = "fe:in"      counter key (use "fe:out" for a generator's output, etc.)
+--   counter  = "fe:out"     counter key, seen from the power network: "fe:out" = taken out of
+--                           it (consumers, the default), "fe:in" = put into it (generators)
 --   active   = true         count a non-zero flow as "the factory is working"
 --
 -- getTransferRate() is the FE that went through in the single previous tick: each tick
@@ -33,7 +34,7 @@ end
 function D.init(cfg, ctx)
   local det = util.findName(D.isDetector, cfg.detector)
   if not det then return nil, "no energy detector" end
-  local counter = cfg.counter or "fe:in"
+  local counter = cfg.counter or "fe:out"
   return {
     det = det, counter = counter, gaugeKey = counter:gsub("^fe:", "fe_") .. "_rate",
     active = cfg.active ~= false, last = nil, uses = { det }, sum = 0, n = 0,

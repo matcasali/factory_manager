@@ -152,7 +152,8 @@ local function cmdPower()
     out[#out + 1] = "no power data (no online modules in group '" .. tostring(H.cfg.power.group) .. "')"
   end
   out[#out + 1] = s.cutoff and ("shedding: level %d, priority <= %d off"):format(s.level, s.cutoff) or "shedding: none"
-  if me.energy then out[#out + 1] = ("ME energy %s / %s AE"):format(util.fmt(me.energy), util.fmt(me.energy_max)) end
+  if me.energy then out[#out + 1] = ("ME energy %s / %s FE"):format(util.fmt(me.energy), util.fmt(me.energy_max or 0)) end
+  if me.usage then out[#out + 1] = ("ME use %s FE/t"):format(util.fmt(me.usage)) end
   return out
 end
 
@@ -171,7 +172,7 @@ local function groupSummary(nd)
   local parts = { ("%d/%d run"):format(nd.run, nd.n) }
   if nd.bad > 0 then parts[#parts + 1] = nd.bad .. " fault" end
   if nd.warn > 0 then parts[#parts + 1] = nd.warn .. " warn" end
-  if nd.rate["fe:in"] then parts[#parts + 1] = util.fmtRate("fe:in", nd.rate["fe:in"]) end
+  if nd.rate["fe:out"] then parts[#parts + 1] = util.fmtRate("fe:out", nd.rate["fe:out"]) end
   if nd.prim and not nd.prim:find("^fe:") then
     parts[#parts + 1] = util.fmtRate(nd.prim, nd.rate[nd.prim]) .. " " .. util.shortKey(nd.prim)
   end

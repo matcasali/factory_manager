@@ -15,8 +15,9 @@
 --             Wildcards (*) only with a chest source: ME needs exact ids.
 --   fluids  = { ["minecraft:water"] = 8000 }   keep up to this many mB in `to`
 --           | { "minecraft:water" }            as much as `to` takes
---             Exact ids only. Keep amounts need `to` to show its level (tanks()); Mekanism
---             machines don't, so list the fluid without an amount for them.
+--             Exact ids only. Keep amounts need `to` to show its level: tanks(), or
+--             getStored() on Mekanism tanks. Mekanism machines show neither, so list the
+--             fluid without an amount for them.
 --             From a tank, both ends must be non-Mekanism (CC moves the fluid, see
 --             lib.fluids). From "me", the ME Bridge puts it in, Mekanism or not.
 --   to_slot = nil | n         only put items into this slot of `to`
@@ -79,7 +80,7 @@ function D.init(cfg, ctx)
   end
   for _, f in ipairs(fl) do
     if f.pat then return nil, "fluid " .. f.src .. ": fluids need exact ids (no *)" end
-    if f.keep and not util.hasMethod(cfg.to, "tanks") then
+    if f.keep and not util.isFluidHolder(cfg.to) then
       return nil, cfg.to .. " doesn't show its fluid level, so it can't keep " .. f.id .. " at an amount."
         .. " List it without one to fill it as much as it takes: fluids = { \"" .. f.id .. "\" }"
     end
@@ -113,14 +114,13 @@ local function countIn(list)
   return t
 end
 
--- mB of each fluid in a block's tanks, or nil if it can't be read.
+-- mB of each fluid in a block (CC tanks() or a Mekanism tank's getStored()), or nil
+-- if it can't be read.
 local function tankLevels(name)
-  local t = util.get(name, "tanks")
-  if type(t) ~= "table" then return nil end
+  local t = util.fluidsIn(name)
+  if not t then return nil end
   local out = {}
-  for _, f in pairs(t) do
-    if type(f) == "table" and f.name then out[f.name] = (out[f.name] or 0) + (f.amount or 0) end
-  end
+  for _, f in ipairs(t) do out[f.name] = (out[f.name] or 0) + f.amount end
   return out
 end
 

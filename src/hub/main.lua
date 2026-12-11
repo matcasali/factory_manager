@@ -175,7 +175,7 @@ function H.buildState()
     groups[path] = {
       n = nd.n, run = nd.run, idle = nd.idle, off = nd.off, bad = nd.bad, warn = nd.warn,
       r = topKeys(rate, 8), h = topKeys(nd.hour, 8), own = own, ga = nd.gauges, prim = nd.prim,
-      fe = nd.rate["fe:in"], kids = nd.kids, mods = nd.mods,
+      fe = nd.rate["fe:out"], kids = nd.kids, mods = nd.mods,
     }
     -- keep what is measured for the group itself even if it is not in the top 8
     for _, k in ipairs(own) do

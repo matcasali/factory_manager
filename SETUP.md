@@ -133,7 +133,7 @@ every view. Group switches come from the label: `metals/iron_smelter` is switche
 |---|---|
 | ME Bridge + a **barrel** | `me_import`: each report empties the barrel into ME and counts every item per factory (`item:<id>` counters). Point the factory's output at the barrel. |
 | **Chest** | `inventory_buffer`: fill level and `output_full` flag (nothing is moved). |
-| Energy Detector | `energy_detector`: FE flow, counted as `fe:in`. |
+| Energy Detector | `energy_detector`: FE flow, counted as `fe:out`. |
 | Anything with getEnergy / getEnergyCapacity (Powah cell, Mekanism machine, generic FE block) | `energy_storage`: energy and capacity gauges, `no_power` flag. |
 | A monitor | The local factory screen (works without the hub). |
 

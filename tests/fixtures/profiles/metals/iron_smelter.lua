@@ -17,7 +17,7 @@ return {
       bridge = "auto",
       items = { "minecraft:iron_ingot", "minecraft:iron_nugget" },
     },
-    power = { driver = "energy_detector", detector = "energy_detector_0", counter = "fe:in" },
+    power = { driver = "energy_detector", detector = "energy_detector_0", counter = "fe:out" },
   },
 
   switch = { driver = "power_gate", detector = "energy_detector_0" },
@@ -25,9 +25,9 @@ return {
   -- Custom maths: report FE per ingot and call it a fault if power flows but nothing comes out.
   collect = function(ctx, report)
     local ingots = report.counters["item:minecraft:iron_ingot"] or 0
-    local fe = report.counters["fe:in"] or 0
+    local fe = report.counters["fe:out"] or 0
     if ingots > 0 then report.gauges.fe_per_ingot = fe / ingots end
-    if report.desired and (report.gauges.fe_in_rate or 0) > 0 and not report.active_recent then
+    if report.desired and (report.gauges.fe_out_rate or 0) > 0 and not report.active_recent then
       report.flags.no_output_with_power = true
     end
   end,
